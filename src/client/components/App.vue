@@ -319,9 +319,7 @@ export default defineComponent({
         });
     } else if (currentPathname === paths.GAMES_OVERVIEW) {
       app.screen = 'games-overview';
-    } else if (currentPathname === paths.NEW_GAME) {
-      app.screen = 'create-game-form';
-    } else if (currentPathname === paths.PLAY_BOT) {
+    } else if (currentPathname === paths.NEW_GAME || currentPathname === paths.PLAY_BOT) {
       app.screen = 'play-bot';
     } else if (currentPathname === paths.LOAD) {
       app.screen = 'load';

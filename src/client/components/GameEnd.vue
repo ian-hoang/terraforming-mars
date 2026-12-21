@@ -37,7 +37,7 @@
       </div>
       <div class="game-end-navigation">
         <div>
-          <a href="new-game">
+          <a href="play-bot">
             <AppButton size="big" type="back" />
             <span v-i18n>Create New Game</span>
           </a>
