@@ -9,6 +9,7 @@ import {isSpectatorId} from '../../common/Types';
 import {Request} from '../Request';
 import {Response} from '../Response';
 import {RouteError} from './RouteError';
+import {BotDriver} from '../bot/BotDriver';
 
 export class ApiWaitingFor extends Handler {
   public static readonly INSTANCE = new ApiWaitingFor();
@@ -61,6 +62,8 @@ export class ApiWaitingFor extends Handler {
     if (game === undefined) {
       throw RouteError.notFound('cannot find game for that player');
     }
+    // Clients poll this, so it's also what wakes bots up after a server restart.
+    BotDriver.kick(game);
 
     if (isSpectatorId(id)) {
       responses.writeJson(res, this.getSpectatorWaitingForModel(game, gameAge, undoCount));

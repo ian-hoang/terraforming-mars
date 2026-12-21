@@ -51,7 +51,7 @@ function parseQuotaConfig(struct: unknown): QuotaConfig {
 // GAME_QUOTA accepts either a single {limit, per} object, or a JSON array of
 // them for multiple independent tiers (e.g. a burst limit and a daily limit).
 // A request must satisfy every configured tier to succeed.
-function getQuotaConfigs(): Array<QuotaConfig> {
+export function getQuotaConfigs(): Array<QuotaConfig> {
   const defaultQuota = {limit: 1, perMs: 1}; // Effectively, no limit.
   const val = process.env.GAME_QUOTA;
   if (val) {

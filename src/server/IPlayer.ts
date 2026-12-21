@@ -73,6 +73,8 @@ export interface IPlayer {
   readonly game: IGame;
   /** True for the player MarsBot plays as. */
   readonly isMarsBot: boolean;
+  /** True when the server plays this seat itself (see `bot/BotDriver`). Unrelated to MarsBot. */
+  isBot: boolean;
   tags: Tags;
   colonies: Colonies;
   readonly production: Production;

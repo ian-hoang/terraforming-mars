@@ -83,6 +83,8 @@ export interface SerializedPlayer extends DeprecatedFields{
   underworldData: UnderworldPlayerData;
   victoryPointsByGeneration: Array<number>;
   user?: string;
+  /** True when the server plays this seat. Absent for human seats. */
+  bot?: boolean;
   warmongerCards: number;
   withinDeflectionZone: boolean;
 }
