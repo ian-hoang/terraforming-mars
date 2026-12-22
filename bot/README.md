@@ -24,6 +24,9 @@ spare. Settings, all environment variables of the server:
 | `BOT_SEARCH=0` | No thinking ahead: an instant, weaker opponent |
 | `BOT_EXPLAIN=1` | Prints what the bot is up to in the server's console, whenever it changes its plan. Don't peek mid-game |
 
+On 4 cores you wait 2 seconds for a typical move, and 3 to 4 minutes over a whole game. With all expansions on there is
+much more to choose from, and it adds up to about 11 minutes. Set `BOT_SEARCH_MS` to 1000 if that's too long.
+
 ### Or: put the bot in any seat from a terminal
 
 Useful for games made with the normal **New game** form. Create the game, copy the link of the seat the bot
@@ -133,9 +136,13 @@ get the same cards and the same luck). 2 players, Tharsis, Corporate Era + Prelu
 | The full bot vs the last version without a judge, lookahead on for both | 81% | 70 to 89 | 16 points |
 | The plain bot (no lookahead) vs that version's plain bot | 62% | 58 to 66 | 5 points |
 | The same with Venus, Colonies, Turmoil, Prelude 2 and promo cards | 68% | 63 to 73 | 15 points |
-| That last version vs the first one in `bot/baseline/` | 96% and up | | 38 points |
+| The full bot vs the plain one, with the same five expansions (16 games) | 94% | 72 to 99 | 46 points |
+| The last version vs the first one in `bot/baseline/` | 96% and up | | 38 points |
 
-The full bot thought through about 30 simulated futures per decision in these matches. Against you it gets as many as
+The full bot also won 7 of 8 games against the plain one on Hellas and 5 of 8 without the draft. That's too few games to
+say more than that it works there.
+
+It thought through about 30 simulated futures per decision in these matches. Against you it gets as many as
 fit into its thinking time, several times that on most machines.
 
 Part of every game is luck. In the first match the full bot won 20 of the 32 deals from both seats and none was lost from
@@ -309,8 +316,8 @@ The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, create
   there too) and only looks ahead late in the game, to the end of the generation.
 - Lookahead guesses your hand as random draws, which are weaker than the cards you chose to keep, and expects you to play
   like the plain bot.
-- The judge has seen few games with expansions: 1 in 8, each with some of them on. Expect weaker judgement there, and none
-  of the fan expansions.
+- The judge has seen few games with expansions: 1 in 8, each with some of them on, and none with the fan expansions.
+  Looking ahead helps a lot there all the same (see above), but it could help more.
 - A choice that depends on cards just drawn, like which of four to keep, is made without looking ahead.
 - It still loses about 1 in 12 awards it pays for.
 - Venus, Prelude 2 and promo cards are valued by the general rules and the lessons; there's no logic specific to them, and
