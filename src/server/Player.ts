@@ -187,6 +187,7 @@ export class Player implements IPlayer {
   public globalParameterSteps: Record<GlobalParameter, number> = {...DEFAULT_GLOBAL_PARAMETER_STEPS};
 
   public user?: AuthUserId;
+  public isBot: boolean = false;
   public inputRequestedAt?: number;
   public requestId?: string;
   public clock: Clock = new Clock();
@@ -1804,6 +1805,7 @@ export class Player implements IPlayer {
     const result: SerializedPlayer = {
       id: this.id,
       user: this.user,
+      bot: this.isBot ? true : undefined,
       // Used only during set-up
       pickedCorporationCard: this.pickedCorporationCard?.name,
       // Terraforming Rating
@@ -1952,6 +1954,7 @@ export class Player implements IPlayer {
     player.turmoilPolicyActionUsed = d.turmoilPolicyActionUsed;
     player.politicalAgendasActionUsedCount = d.politicalAgendasActionUsedCount;
     player.user = d.user === undefined ? undefined : toAuthUserId(d.user);
+    player.isBot = d.bot === true;
 
     // Rebuild removed from play cards (Playwrights, Odyssey)
     player.removedFromPlayCards = cardsFromJSON(d.removedFromPlayCards);

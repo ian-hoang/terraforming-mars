@@ -16,6 +16,7 @@
       <CreateGameForm
         v-else-if="screen === 'create-game-form'"
       />
+      <PlayBotForm v-else-if="screen === 'play-bot'" />
       <LoadGameForm v-else-if="screen === 'load'" />
       <GameHome
         v-else-if="screen === 'game-home' && game !== undefined"
@@ -54,6 +55,7 @@ import * as constants from '@/common/constants';
 const AdminHome = defineAsyncComponent(() => import('@/client/components/admin/AdminHome.vue'));
 const CardList = defineAsyncComponent(() => import('@/client/components/cardlist/CardList.vue'));
 const CreateGameForm = defineAsyncComponent(() => import('@/client/components/create/CreateGameForm.vue'));
+const PlayBotForm = defineAsyncComponent(() => import('@/client/components/create/PlayBotForm.vue'));
 const GameEnd = defineAsyncComponent(() => import('@/client/components/GameEnd.vue'));
 const GameHome = defineAsyncComponent(() => import('@/client/components/GameHome.vue'));
 const GamesOverview = defineAsyncComponent(() => import('@/client/components/GamesOverview.vue'));
@@ -86,6 +88,7 @@ type Screen = 'admin' |
             'load' |
             'login-home' |
             'player-home' |
+            'play-bot' |
             'spectator-home' |
             'start-screen' |
             'the-end';
@@ -138,6 +141,7 @@ export default defineComponent({
   components: {
     StartScreen,
     CreateGameForm,
+    PlayBotForm,
     LoadGameForm,
     GameHome,
     PlayerHome,
@@ -317,6 +321,8 @@ export default defineComponent({
       app.screen = 'games-overview';
     } else if (currentPathname === paths.NEW_GAME) {
       app.screen = 'create-game-form';
+    } else if (currentPathname === paths.PLAY_BOT) {
+      app.screen = 'play-bot';
     } else if (currentPathname === paths.LOAD) {
       app.screen = 'load';
     } else if (currentPathname === paths.CARDS) {

@@ -124,6 +124,12 @@ export class Game implements IGame, Logger {
   public undoCount: number = 0; // Each undo increases it
   public inputsThisRound = 0;
   public resettable: boolean = false;
+  /**
+   * True for a throwaway copy that a bot plays forward to look ahead.
+   *
+   * A simulation never saves, never records results and never touches the game cache. Set only by `deserialize`.
+   */
+  public simulation: boolean = false;
   public globalsPerGeneration: Array<Partial<Record<GlobalParameter, number>>> = [];
 
   public generation: number = 1;
@@ -469,6 +475,9 @@ export class Game implements IGame, Logger {
   }
 
   public save(): void {
+    if (this.simulation) {
+      return;
+    }
     GameLoader.getInstance().saveGame(this);
   }
 
@@ -1134,6 +1143,10 @@ export class Game implements IGame, Logger {
       scores.push({corporation: corporation, playerScore: vpb.total});
     });
 
+    if (this.simulation) {
+      this.phase = Phase.END;
+      return;
+    }
     Database.getInstance().saveGameResults(this.id, this.players.length, this.generation, this.gameOptions, scores);
     this.phase = Phase.END;
     const gameLoader = GameLoader.getInstance();
@@ -1727,7 +1740,12 @@ export class Game implements IGame, Logger {
     return addDays(this.createdTime, days).getTime();
   }
 
-  public static deserialize(d: SerializedGame): Game {
+  /**
+   * Restores a game from its serialized form.
+   *
+   * With `simulation`, the game is a throwaway copy (see `simulation`), from the moment it is restored.
+   */
+  public static deserialize(d: SerializedGame, options: {simulation?: boolean} = {}): Game {
     const gameOptions = d.gameOptions;
     gameOptions.boardName = normalizeBoardName(gameOptions.boardName);
     if (gameOptions.escapeVelocity !== undefined) {
@@ -1763,6 +1781,7 @@ export class Game implements IGame, Logger {
 
     const game = new Game(d.id, d.name, players, marsBotPlayer, d.first, d.activePlayer, d.spectatorId, gameOptions, rng, board, projectDeck, corporationDeck, preludeDeck, ceoDeck, d.tags);
     game.resettable = true;
+    game.simulation = options.simulation === true;
     game.spectatorId = d.spectatorId;
     game.createdTime = new Date(d.createdTimeMs);
 
@@ -1879,7 +1898,7 @@ export class Game implements IGame, Logger {
       game.activePlayer.takeAction();
     }
 
-    if (game.phase === Phase.END) {
+    if (game.phase === Phase.END && !game.simulation) {
       GameLoader.getInstance().mark(game.id);
     }
     return game;

@@ -928,6 +928,7 @@ describe('Game', () => {
       'playersInGenerationOrder',
       'monsInsuranceOwner',
       'resettable',
+      'simulation',
       'underworldDraftEnabled',
       'doubleDownPrelude',
       'max',

@@ -7,6 +7,7 @@ import {Response} from '../Response';
 import {RouteError} from './RouteError';
 import {IPlayer} from '@/server/IPlayer';
 import {stringToBoolean} from '@/server/database/utils';
+import {BotDriver} from '@/server/bot/BotDriver';
 
 export class ApiPlayer extends Handler {
   public static readonly INSTANCE = new ApiPlayer();
@@ -47,6 +48,7 @@ export class ApiPlayer extends Handler {
 
     ctx.ipTracker.addParticipant(playerId, ctx.ip);
     responses.writeJson(res, Server.getPlayerModel(player));
+    BotDriver.kick(game);
   }
 
   /**
