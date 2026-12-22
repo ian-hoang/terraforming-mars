@@ -190,6 +190,36 @@ opponent. It doesn't win: the bot pays for those points in cards, and used only 
 points it gets from building cities next to the other side's greeneries. Over about 60,000 games every setting
 scored between 46% and 51%. Today's bot already averages 3.1 cities and 7.8 greeneries a game for 18 points.
 
+### Against AI agents
+
+Above, bots only ever meet bots. So AI agents played 8 games against the full bot: large language models that knew the
+rules and saw what their seat sees, typing their moves (see [Let an AI agent play it](#let-an-ai-agent-play-it)). They got 4
+deals from both seats, and bots played the same seats of the same deals:
+
+| In those seats, against the full bot | Won | Average lead |
+| --- | --- | --- |
+| AI agents | 6 of 8 | 14 points |
+| The plain bot | 1 of 8 | -21 points |
+| The first version, in `bot/baseline/` | 0 of 8 | -53 points |
+
+Eight games are too few to put a number on it (the 95% interval for the win rate is 41 to 93%), but not to say who is
+better: over the 4 deals the lead is 14 ± 3 points. All of it is terraform rating (7 points) and milestones (7.5). In
+tiles, awards and points on cards the bot kept up.
+
+What the records of those games show:
+
+- **It puts off milestones it has completed, and loses them.** Of the 9 it could have claimed it put off 5, and the agents
+  took 3 of those: 10 points each time. Its prices wanted every one of them, and lookahead overruled them. To lookahead,
+  waiting looks free. The opponent it imagines plays like the plain bot, and at four of the five it took the milestone first
+  in 1 of 480 simulations. That leaves it to luck: thinking the same decisions over with other luck, it claims half the
+  time (35 of 72). Thinking harder doesn't help. With the live server's settings, 9 times as many simulations, it claims a
+  third of the time (13 of 36).
+- **It leaves free steps lying around.** A game, it passed on 2.4 greeneries and temperature steps it already had the plants
+  or the heat for, the agents on 0.5. It ended with 20 heat, they with 9.
+- **Passing early looks like its worst habit, and isn't.** Five of the eight agents called it out. But where lookahead passed
+  against the bot's own prices (about 3 times a game), playing both choices to the end 100 times over put the cost at 0.2 to
+  0.5 points each. The opponent there was the plain bot, so against a better one it may be somewhat more.
+
 ### Checking its prices
 
 The bot's prices were checked by handing one side a gift and counting what it did to the final score: 10 M€, +1 of
@@ -235,6 +265,36 @@ And these, tried on the way to the judge:
 | For the judge: bigger networks, longer training, a second pass on smoothed results | no better, or worse |
 | Score positions by the chance to win instead of the lead | the same |
 | Sort the options with short simulations first, then think longer about the best few | only better with under a second to think |
+
+## Let an AI agent play it
+
+Matches between bots can't show a mistake that every version of the bot makes. So anyone who can type can take a seat: an
+AI agent, or you in a terminal.
+
+```bash
+npx tsx bot/guest.ts --games 4 --seed 910001     # 4 deals from both seats: 8 tables, on ports 7001 to 7008
+curl -s localhost:7001 -d help                   # the rules, and how to answer
+curl -s localhost:7001                           # your first decision
+curl -s localhost:7001 -d "play Asteroid; end"   # and so on, until it says GAME OVER
+npx tsx bot/guest.ts --help
+```
+
+Give every agent its own table and tell it to use nothing but `curl` to that port. It gets the game as text: what just
+happened, how things stand, what it may do, and what a card says the first time it turns up. That's what a person in that
+seat would see and no more. It plays the full bot, which thinks as it does in the arena. A game takes an agent 100 to 130
+messages and about an hour.
+
+The deals are the arena's, so what a guest does can be set beside what any bot does with the same cards. That says more than
+counting wins, since a handful of games is mostly luck of the draw:
+
+```bash
+npx tsx bot/arena.ts --games 4 --seed 910001 --a default --b judge --jobs 4   # the plain bot in the same seats
+```
+
+Every table leaves a record in `local/guest/`: a `.txt` with what the guest saw and typed, and at the end a `.json` with
+the whole game, the bot's hidden choices and plans included. What a guest adds after a `#` lands there too, so ask it to
+say what it makes of the bot's moves. Take that as a tip, not as proof: agents are good at spotting odd moves and bad at
+telling which ones cost points. The arena settles that.
 
 ## Making it stronger
 
@@ -307,11 +367,16 @@ Files: the bot's brain lives in `src/server/bot/`.
 
 The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, created through
 `src/server/routes/ApiCreateBotGame.ts`. This folder has the tools: `live.ts`, `arena.ts`, `tune.ts`, `record.ts`,
-`attributes.ts`, `train.py`, `teach.ts`, `synergies.ts`, and the frozen `baseline/`. Tests are in `tests/bot/`.
+`attributes.ts`, `train.py`, `teach.ts`, `synergies.ts`, `guest.ts` with its helpers (`narrator.ts` tells the game,
+`answers.ts` reads what is typed, `cardText.ts` has what is printed on the cards), and the frozen `baseline/`. Tests are in
+`tests/bot/`.
 
 ## Known weaknesses
 
-- It has never been measured against people, and a bot that learns from its own games can overfit to beating itself.
+- It has never been measured against people, and a bot that learns from its own games overfits to beating itself: AI
+  agents beat it (see above).
+- Lookahead talks it out of claiming milestones it has completed. Matches between bots don't show that, since neither side
+  takes the other's.
 - The judge only knows games of two. With three or more players the bot plays by its prices (which the lessons improved
   there too) and only looks ahead late in the game, to the end of the generation.
 - Lookahead guesses your hand as random draws, which are weaker than the cards you chose to keep, and expects you to play
