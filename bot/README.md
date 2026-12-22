@@ -95,8 +95,9 @@ Rules of thumb only go so far, so the bot also learned from its own games. That 
    position who will win and by how much. They get what a seat can see: the board, both players' resources, tags and
    production, and every card by name. Each card has a learned fingerprint, and the network mixes the fingerprints of all
    the cards on the table with each other and with the state of the game. That is where the bot's sense of card
-   combinations comes from: nobody wrote down that Insects, Birds and Fish are better with Ecoline, but the judge says
-   so. See for yourself with `npx tsx bot/synergies.ts Ecoline`.
+   combinations comes from: nobody wrote down that Insects and Birds are better with Ecoline, or Mass Converter and
+   Quantum Extractor with Mars University, but the judge says so. See for yourself with
+   `npx tsx bot/synergies.ts Ecoline`.
 3. **Teach the bot** (`bot/teach.ts`, `lessons.json`, `book.json`). The judge is good but slow, and the prices are fast
    but rough. So the judge is asked what every card is worth in hand and on the table in hundreds of games, and where it
    disagrees with the bot's prices on average, the difference becomes a lesson. The same goes for the opening

@@ -10,7 +10,10 @@ behind it and the time left. It predicts the final margin in VP and the chance t
 
 Final scores are noisy teachers: a game can turn many times after generation 2. So after a first pass on final scores
 the judge is trained again on blended targets, part final score and part what the last pass made of the same game a
-little later (`--trust` is the share of the final score that survives each generation in between).
+little later (`--trust` is the share of the final score that survives each generation in between). That helps with up to
+some 20,000 games. With 40,000 one pass does as well (`--epochs 2`).
+
+The defaults are what worked best on tens of thousands of games. Bigger networks and longer training learn them by heart.
 
 Several networks are trained from different beginnings, and the judge is all of them voting. They make different
 mistakes, so together they make fewer.
@@ -35,13 +38,13 @@ parser.add_argument('--cards', required=True, help='the file bot/attributes.ts w
 parser.add_argument('--out', help='where to save the judge')
 parser.add_argument('--epochs', type=int, nargs='+', default=[2, 2], help='epochs of each pass')
 parser.add_argument('--members', type=int, default=4, help='networks that vote')
-parser.add_argument('--trust', type=float, default=0.7)
+parser.add_argument('--trust', type=float, default=0.7, help='see above')
 parser.add_argument('--batch', type=int, default=2048)
 parser.add_argument('--rate', type=float, default=2e-3)
-parser.add_argument('--decay', type=float, default=1e-4)
-parser.add_argument('--own', type=float, default=3e-5, help='what a card pays for differing from what is printed on it')
-parser.add_argument('--drop', type=float, default=0.1, help='share of cards left out at random while training')
-parser.add_argument('--print', type=int, default=48, help='size of a card fingerprint')
+parser.add_argument('--decay', type=float, default=5e-2)
+parser.add_argument('--own', type=float, default=1e-3, help='what a card pays for differing from what is printed on it')
+parser.add_argument('--drop', type=float, default=0.25, help='share of cards left out at random while training')
+parser.add_argument('--print', type=int, default=32, help='size of a card fingerprint')
 parser.add_argument('--hidden', type=int, nargs=2, default=[128, 64])
 parser.add_argument('--holdout', type=float, default=0.05, help='share of games kept for checking')
 parser.add_argument('--threads', type=int, default=0)

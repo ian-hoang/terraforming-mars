@@ -83,15 +83,16 @@ export const DEFAULT_SEARCH_OPTIONS: Readonly<SearchOptions> = {
   looks: [0.2, 0.4, 0.4],
   giveUp: 1,
   winShare: 0.25,
-  // Measured on a few hundred decisions, each played out in two dozen worlds.
+  // Measured on a few hundred decisions, each played out in two dozen worlds. The noise goes with `looks`: the further
+  // ahead, the more there is.
   priors: {
-    turn: {handicap: 1, spread: 2, noise: 1.5},
-    detail: {handicap: 0.6, spread: 1.1, noise: 1.3},
-    buy: {handicap: 0.35, spread: 1.5, noise: 1.4},
-    draft: {handicap: 1.2, spread: 2, noise: 2.2},
-    opening: {handicap: 3, spread: 3.4, noise: 3},
+    turn: {handicap: 1, spread: 2, noise: 2.5},
+    detail: {handicap: 1, spread: 1.1, noise: 2},
+    buy: {handicap: 1.5, spread: 1.5, noise: 4},
+    draft: {handicap: 1, spread: 1.5, noise: 4},
+    opening: {handicap: 3, spread: 3.4, noise: 4},
     // Plans are seldom far apart, and one is worth little unless the bot sticks to it.
-    plan: {handicap: 1, spread: 0.7, noise: 2},
+    plan: {handicap: 1, spread: 0.7, noise: 2.6},
   },
   seed: 1,
 };
