@@ -1,10 +1,10 @@
 import {WorldResults} from './simulator';
 
-/* What to expect of the candidates for one kind of decision before simulating them. All in VP. */
+/* What to expect of a candidate before simulating it. All in VP. */
 export type Prior = {
-  /* How much worse than the first candidate, the bot's own choice, another one tends to be. */
+  /* How much worse than the first candidate, the bot's own choice, it is likely to be. */
   handicap: number;
-  /* How much that differs from one to the next, as a standard deviation. */
+  /* How far off that may be, as a standard deviation. */
   spread: number;
   /* How much one candidate's lead over another differs from world to world, as a standard deviation. */
   noise: number;
@@ -35,10 +35,13 @@ export class Contest {
   private reference = 0;
   private worlds = 0;
 
-  /* `giveUp` is by how many standard deviations of doubt a candidate must trail the best to be dropped. 0 for never. */
-  constructor(private readonly count: number, private readonly prior: Prior, private readonly giveUp: number) {
-    this.live = Array.from({length: count}, (_, c) => c);
-    this.leads = this.live.map(() => []);
+  /*
+   * `priors` holds what to expect of each candidate. `giveUp` is by how many standard deviations of doubt one must trail
+   * the best to be dropped, or 0 for never.
+   */
+  constructor(private readonly priors: ReadonlyArray<Prior>, private readonly giveUp: number) {
+    this.live = priors.map((_, c) => c);
+    this.leads = priors.map(() => []);
   }
 
   /* Takes in one world's results. */
@@ -69,7 +72,7 @@ export class Contest {
     if (c === this.reference) {
       return {mean: 0, doubt: 0};
     }
-    const {handicap, spread, noise} = this.prior;
+    const {handicap, spread, noise} = this.priors[c];
     const leads = this.leads[c];
     const n = leads.length;
     const mean = n === 0 ? 0 : leads.reduce((acc, x) => acc + x, 0) / n;
@@ -101,10 +104,5 @@ export class Contest {
     });
     // The rest are measured against the reference, so it plays on as long as there is anything to compare.
     return kept.length > 1 && !kept.includes(this.reference) ? [this.reference, ...kept] : kept;
-  }
-
-  /* How many candidates there were to begin with. */
-  public get size(): number {
-    return this.count;
   }
 }

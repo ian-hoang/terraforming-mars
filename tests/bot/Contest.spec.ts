@@ -5,14 +5,14 @@ const PRIOR = {handicap: 1, spread: 2, noise: 2};
 
 /* A contest that has seen `worlds`: the results of every candidate in each. */
 function contest(worlds: ReadonlyArray<ReadonlyArray<number | undefined>>, giveUp = 0): Contest {
-  const result = new Contest(worlds[0].length, PRIOR, giveUp);
+  const result = new Contest(worlds[0].map(() => PRIOR), giveUp);
   worlds.forEach((results) => result.add(results));
   return result;
 }
 
 describe('Contest', () => {
   it('keeps the bot\'s own choice when it knows nothing', () => {
-    expect(new Contest(3, PRIOR, 1).winner()).eq(0);
+    expect(new Contest([PRIOR, PRIOR, PRIOR], 1).winner()).eq(0);
   });
 
   for (const run of [

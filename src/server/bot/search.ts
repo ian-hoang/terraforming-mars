@@ -151,7 +151,7 @@ class Trial {
 
   constructor(public readonly choice: Choice, public readonly problem: Problem, options: SearchOptions, private readonly now: () => number) {
     const patience = options.patience[choice] ?? 1;
-    this.contest = new Contest(problem.lines.length, options.priors[choice], options.giveUp);
+    this.contest = new Contest(problem.lines.map(() => options.priors[choice]), options.giveUp);
     this.started = now();
     this.worlds = options.worlds;
     this.budgetMs = options.budgetMs * patience;
