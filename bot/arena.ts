@@ -8,13 +8,15 @@
  *   npx tsx bot/arena.ts --help
  */
 import {ChildProcess, fork} from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
 import {Database} from '@/server/database/Database';
 import {IDatabase} from '@/server/database/IDatabase';
 import {SerializedGame} from '@/server/SerializedGame';
 import {globalInitialize} from '@/server/globalInitialize';
+import {markAsLiveServer} from '@/server/utils/server';
 import {Game} from '@/server/Game';
 import {Player} from '@/server/Player';
-import {Server} from '@/server/models/ServerModel';
 import {GameOptions} from '@/server/game/GameOptions';
 import {Phase} from '@/common/Phase';
 import {Color} from '@/common/Color';
@@ -24,11 +26,14 @@ import {BoardName} from '@/common/boards/BoardName';
 import {DEFAULT_EXPANSIONS, EXPANSIONS, Expansion} from '@/common/cards/GameModule';
 import {Policy, RandomPolicy, SmartPolicy} from '@/server/bot/policy';
 import {DEFAULT_PARAMS} from '@/server/bot/econ';
-import {isGamePolicy, Lookahead, SearchOptions, SearchPolicy} from '@/server/bot/search';
+import {PLAN_NAMES, PlanName, Playbook} from '@/server/bot/plans';
+import {Choice, ChoiceStats, isGamePolicy, Lookahead, SearchOptions, SearchPolicy, SearchStats} from '@/server/bot/search';
+import {Judge} from '@/server/bot/judge';
 import {Responder} from '@/server/bot/Responder';
+import {BotView} from '@/server/bot/view';
 import {SmartPolicy as BaselineSmartPolicy} from './baseline/policy';
 import {DEFAULT_PARAMS as BASELINE_PARAMS} from './baseline/econ';
-import {loadParams, ParamSpec, withParams} from './params';
+import {isScript, loadParams, ParamSpec, withParams} from './params';
 
 // Games run entirely in memory; nothing is saved. Same trick the test suite uses.
 const NO_DATABASE: IDatabase = {
@@ -54,6 +59,8 @@ const NO_DATABASE: IDatabase = {
   deleteExpiredSessions: () => Promise.resolve(0),
 };
 Database.getInstance = () => NO_DATABASE;
+// Cards carry no artwork here, as on a live server.
+markAsLiveServer();
 globalInitialize();
 
 // The game cache logs a line per finished game and one at startup. Thousands of them bury the results.
@@ -90,13 +97,21 @@ function dealState(seed: number): number {
   return mix32(mix32(seed) ^ Math.imul(Math.floor(seed / 4294967296), 0x9e3779b9));
 }
 
-/* Plays one full game between the given policies, in seat order. Throws if a bot gets stuck. */
-export function playGame(policies: ReadonlyArray<Policy>, seed: number, options: Partial<GameOptions>): GameResult {
+/* Deals game number `seed` to the given policies, in seat order. */
+export function newDeal(policies: ReadonlyArray<Policy>, seed: number, options: Partial<GameOptions>): {game: Game, players: ReadonlyArray<Player>} {
   const players = policies.map((policy, i) =>
     new Player(`${policy.name}-${i}`, COLORS[i], false, 0, `pbot${i}x${seed}` as PlayerId));
   // SeededRandom starts from floor(fraction * 2^32), so this fraction starts it at exactly dealState(seed).
   const random = new SeededRandom(dealState(seed) / 4294967296);
   const game = Game.newInstance(`gbot${seed}`, players, players[0].id, `sbot${seed}`, options, random);
+  // Nothing about these games is worth saving, and a saved game stays in memory.
+  game.simulation = true;
+  return {game, players};
+}
+
+/* Plays one full game between the given policies, in seat order. Throws if a bot gets stuck. */
+export function playGame(policies: ReadonlyArray<Policy>, seed: number, options: Partial<GameOptions>): GameResult {
+  const {game, players} = newDeal(policies, seed, options);
   let fallbacks = 0;
   let steps = 0;
   while (game.phase !== Phase.END) {
@@ -113,7 +128,7 @@ export function playGame(policies: ReadonlyArray<Policy>, seed: number, options:
         continue;
       }
       const policy = policies[players.indexOf(player)];
-      const view = Server.getPlayerModel(player);
+      const view = BotView.of(player);
       const firstAnswers = isGamePolicy(policy) ? policy.respondInGame(game, player, view) : policy.respond(view);
       if (Responder.respond(player, policy, firstAnswers) > 0) {
         fallbacks++;
@@ -131,7 +146,7 @@ export function playGame(policies: ReadonlyArray<Policy>, seed: number, options:
   };
 }
 
-export const POLICY_KINDS = ['smart', 'default', 'baseline', 'random', 'search'] as const;
+export const POLICY_KINDS = ['smart', 'default', 'baseline', 'random', 'plan', 'search', 'judge'] as const;
 /*
  * A kind of bot.
  *
@@ -139,13 +154,31 @@ export const POLICY_KINDS = ['smart', 'default', 'baseline', 'random', 'search']
  * default: today's brain with DEFAULT_PARAMS only.
  * baseline: the frozen brain in bot/baseline, with its own DEFAULT_PARAMS.
  * random: legal nonsense.
- * search: the smart brain, looking ahead late in the game. BOT_SEARCH_OPTIONS (JSON, e.g. {"budgetMs":500})
- *   overrides the search settings.
+ * plan: the default brain, playing toward one plan all game.
+ * search: the smart brain, looking ahead late in the game.
+ * judge: the smart brain, looking ahead at every choice with the position judge.
  */
 export type PolicyKind = typeof POLICY_KINDS[number];
 
-/* A bot described in plain data, so a worker process can build the same one. `params` overrides knobs last. */
-export type PolicySpec = {kind: PolicyKind, params?: ParamSpec};
+/*
+ * A bot described in plain data, so a worker process can build the same one.
+ *
+ * `params` overrides knobs last. `search` overrides search settings, and `judge` names a judge file to use instead of
+ * the bot's own; both are only for the kinds that look ahead. `plan` is only for the plan bot.
+ */
+export type PolicySpec = {kind: PolicyKind, params?: ParamSpec, search?: Partial<SearchOptions>, judge?: string, plan?: PlanName};
+
+const judges = new Map<string, Judge>();
+
+/* The judge saved in `file`, read once per process. */
+function loadJudge(file: string): Judge {
+  let judge = judges.get(file);
+  if (judge === undefined) {
+    judge = new Judge(JSON.parse(fs.readFileSync(file, 'utf8')));
+    judges.set(file, judge);
+  }
+  return judge;
+}
 
 /* Builds the bot `spec` describes. `seed` only matters to the random bot. */
 export function makePolicy(spec: PolicySpec, label: string, seed: number): Policy {
@@ -161,26 +194,34 @@ export function makePolicy(spec: PolicySpec, label: string, seed: number): Polic
     return new SmartPolicy(withParams(DEFAULT_PARAMS, spec.params), label);
   case 'baseline':
     return new BaselineSmartPolicy(withParams(BASELINE_PARAMS, spec.params), label);
+  case 'plan':
+    return new SmartPolicy(Playbook.tilted(withParams(DEFAULT_PARAMS, spec.params), spec.plan ?? 'balanced'), label);
   case 'search':
-    return new SearchPolicy(new Lookahead(new SmartPolicy(loadParams(spec.params), label), {seed, ...searchOptions()}), label);
+    // Time is no object: results must not depend on how busy the machine is.
+    return new SearchPolicy(new Lookahead(new SmartPolicy(loadParams(spec.params), label), {seed, budgetMs: Infinity, ...spec.search}), label);
+  case 'judge':
+    return new SearchPolicy(
+      new Lookahead(new SmartPolicy(loadParams(spec.params), label), {seed, budgetMs: Infinity, ...spec.search}, loadJudge(spec.judge ?? JUDGE_FILE)),
+      label);
   }
-}
-
-/* Search settings from BOT_SEARCH_OPTIONS, a JSON object of `SearchOptions` fields. */
-function searchOptions(): Partial<SearchOptions> {
-  const raw = process.env.BOT_SEARCH_OPTIONS;
-  return raw === undefined || raw === '' ? {} : JSON.parse(raw);
 }
 
 /* Describes `spec` for output, e.g. "default (discount=0.88)". */
 export function describePolicy(spec: PolicySpec): string {
-  if (spec.params === undefined) {
-    return spec.kind;
+  const notes: Array<string> = [];
+  if (spec.params !== undefined) {
+    notes.push(typeof spec.params === 'string' ? spec.params : 'its own lessons');
   }
-  const params = typeof spec.params === 'string' ?
-    spec.params :
-    Object.entries(spec.params).map(([key, value]) => `${key}=${value}`).join(',');
-  return `${spec.kind} (${params})`;
+  if (spec.search !== undefined) {
+    notes.push(JSON.stringify(spec.search));
+  }
+  if (spec.judge !== undefined) {
+    notes.push(spec.judge);
+  }
+  if (spec.plan !== undefined) {
+    notes.push(spec.plan);
+  }
+  return notes.length === 0 ? spec.kind : `${spec.kind} (${notes.join('; ')})`;
 }
 
 /* Who won one game: the game's own rule, most VP and then most M€. */
@@ -201,6 +242,8 @@ export type SeatedGame = {
   decidedOnMegacredits: boolean;
   generations: number;
   fallbacks: number;
+  /* What A's lookahead did, when A has one. */
+  search?: SearchStats;
 });
 
 /* One deal, played once with A first and once with B first. */
@@ -231,6 +274,7 @@ function playSeated(a: PolicySpec, b: PolicySpec, seed: number, aFirst: boolean,
       decidedOnMegacredits: vpA === vpB && mcA !== mcB,
       generations: r.generations,
       fallbacks: r.fallbacks,
+      search: policyA instanceof SearchPolicy ? policyA.lookahead.stats : undefined,
     };
   } catch (e) {
     return {seed, aFirst, error: e instanceof Error ? e.message : String(e)};
@@ -391,6 +435,9 @@ function zScore(confidence: number): number {
 /* How an interval is computed. wilson: over games, as if independent. paired: over deals, from their spread. */
 export type IntervalKind = 'wilson' | 'paired';
 
+/* Where bot/train.py saves the judge the bot plays with. */
+const JUDGE_FILE = path.join(__dirname, '../src/server/bot/judge.json');
+
 /* A's results over a set of deals. Deals where any game failed are left out of every number but `failures`. */
 export class MatchSummary {
   public readonly deals: number;
@@ -411,10 +458,13 @@ export class MatchSummary {
   public readonly failures: ReadonlyArray<SeatedGame & {error: string}>;
   /* A's points per deal (win 1, tie 0.5, from each seat), as a fraction of 2. */
   private readonly dealScores: ReadonlyArray<number>;
+  /* A's average lead per deal, in VP. */
+  private readonly dealLeads: ReadonlyArray<number>;
 
   constructor(results: ReadonlyArray<DealResult>) {
     const failures: Array<SeatedGame & {error: string}> = [];
     const scores: Array<number> = [];
+    const leads: Array<number> = [];
     let wins = 0;
     let losses = 0;
     let ties = 0;
@@ -426,6 +476,7 @@ export class MatchSummary {
     let longest: {generations: number, seed: number} | undefined;
     for (const deal of results) {
       let points = 0;
+      let lead = 0;
       let failed = false;
       for (const game of deal.games) {
         if ('error' in game) {
@@ -447,6 +498,7 @@ export class MatchSummary {
         onMegacredits += game.decidedOnMegacredits ? 1 : 0;
         vpA += game.vpA;
         vpB += game.vpB;
+        lead += (game.vpA - game.vpB) / 2;
         generations += game.generations;
         fallbacks += game.fallbacks;
         if (longest === undefined || game.generations > longest.generations) {
@@ -454,6 +506,7 @@ export class MatchSummary {
         }
       }
       scores.push(points / 2);
+      leads.push(lead);
     }
     this.deals = scores.length;
     this.games = 2 * scores.length;
@@ -471,6 +524,15 @@ export class MatchSummary {
     this.fallbacks = fallbacks;
     this.failures = failures;
     this.dealScores = scores;
+    this.dealLeads = leads;
+  }
+
+  /* A's average lead in VP, and its standard error over deals. Settles a comparison sooner than counting wins. */
+  public get lead(): {mean: number, error: number} {
+    const n = this.dealLeads.length;
+    const mean = this.dealLeads.reduce((acc, x) => acc + x, 0) / Math.max(1, n);
+    const variance = this.dealLeads.reduce((acc, x) => acc + (x - mean) ** 2, 0) / Math.max(1, n - 1);
+    return {mean, error: Math.sqrt(variance / Math.max(1, n))};
   }
 
   /* A's share of the points, ties counting half. 0.5 when nothing finished. */
@@ -503,6 +565,59 @@ export class MatchSummary {
   public static describeFailure(game: SeatedGame & {error: string}): string {
     return `seed ${game.seed}, ${game.aFirst ? 'A' : 'B'} first: ${game.error}`;
   }
+}
+
+/* The largest entries of `counts`, per game. */
+function most(counts: ReadonlyMap<string, number>, games: number, top: number): string {
+  return [...counts].sort((a, b) => b[1] - a[1]).slice(0, top).map(([name, n]) => `${name} ${(n / games).toFixed(1)}`).join(', ');
+}
+
+/*
+ * Describes what A's lookahead did per game: a line per kind of choice, the plans it followed, and the changes of mind
+ * it made most. Empty when A doesn't look ahead.
+ */
+function describeSearch(results: ReadonlyArray<DealResult>): ReadonlyArray<string> {
+  const totals = new Map<Choice, ChoiceStats>();
+  const plans = new Map<string, number>();
+  const changes = new Map<string, number>();
+  let games = 0;
+  let ms = 0;
+  let errors = 0;
+  for (const game of results.flatMap((deal) => deal.games)) {
+    if ('error' in game || game.search === undefined) {
+      continue;
+    }
+    games++;
+    ms += game.search.totalMs;
+    errors += game.search.errors;
+    for (const [choice, stats] of Object.entries(game.search.choices) as Array<[Choice, ChoiceStats]>) {
+      const t = totals.get(choice) ?? {searched: 0, changed: 0, simulations: 0, gain: 0};
+      totals.set(choice, {
+        searched: t.searched + stats.searched,
+        changed: t.changed + stats.changed,
+        simulations: t.simulations + stats.simulations,
+        gain: t.gain + stats.gain,
+      });
+    }
+    for (const [plan, count] of Object.entries(game.search.plans)) {
+      plans.set(plan, (plans.get(plan) ?? 0) + count);
+    }
+    for (const [change, count] of Object.entries(game.search.changes)) {
+      const kind = change.replace(/, .* gen left$/, '');
+      changes.set(kind, (changes.get(kind) ?? 0) + count);
+    }
+  }
+  if (games === 0) {
+    return [];
+  }
+  const per = (n: number) => (n / games).toFixed(1);
+  return [
+    `A's lookahead per game: ${(ms / games / 1000).toFixed(1)}s, ${per(errors)} errors`,
+    ...[...totals].map(([choice, t]) =>
+      `  ${choice}: ${per(t.searched)} searched, ${per(t.changed)} changed, ${per(t.simulations)} simulations, expected gain ${per(t.gain)} VP`),
+    `  plans: ${most(plans, games, 12)}`,
+    `  changes of mind: ${most(changes, games, 12)}`,
+  ];
 }
 
 /* Formats a fraction as a percentage with one decimal. */
@@ -602,10 +717,14 @@ const USAGE = `Usage: npx tsx bot/arena.ts [flags]
 
   --games N        deals to play (default 100); each is played from both seats, so 2N games
   --seed S         first deal's seed (default 1); deals use seeds S..S+N-1
-  --a KIND         bot A: smart | default | baseline | random | search (default smart)
+  --a KIND         bot A: smart | default | baseline | random | plan | search | judge (default smart)
   --b KIND         bot B (default baseline)
   --a-params SPEC  knob overrides for A, e.g. discount=0.88,holdValue=0.8
   --b-params SPEC  knob overrides for B
+  --a-lessons FILE lessons for A instead of its own, as bot/teach.ts writes them; --b-lessons for B
+  --a-search JSON  search settings for A, e.g. '{"candidates":4,"maxSimulations":48}'; --b-search for B
+  --a-plan NAME    the plan A plays toward if it's the plan bot; --b-plan for B
+  --a-judge FILE   the judge A uses (default src/server/bot/judge.json); --b-judge for B
   --jobs K         worker processes (default 1)
   --prelude B      true | false (default true)
   --draft B        true | false (default true)
@@ -614,7 +733,8 @@ const USAGE = `Usage: npx tsx bot/arena.ts [flags]
 
   smart = DEFAULT_PARAMS + bot/tuned-params.json if present; default = DEFAULT_PARAMS only;
   baseline = the frozen brain in bot/baseline; random = legal nonsense;
-  search = smart plus lookahead late in the game, tuned by BOT_SEARCH_OPTIONS (JSON).
+  plan = default, playing toward one plan all game;
+  search = smart plus lookahead late in the game; judge = smart plus lookahead all game with the position judge.
   Exits 1 if any game failed.`;
 
 function parsePolicy(flags: Flags, side: 'a' | 'b', fallback: PolicyKind): PolicySpec {
@@ -622,8 +742,20 @@ function parsePolicy(flags: Flags, side: 'a' | 'b', fallback: PolicyKind): Polic
   if (kind === undefined) {
     throw new Error(`--${side} takes ${POLICY_KINDS.join(', ')}`);
   }
+  const plan = PLAN_NAMES.find((p) => p === flags.get(`${side}-plan`));
+  if (plan === undefined && (kind === 'plan' || flags.get(`${side}-plan`) !== undefined)) {
+    throw new Error(`--${side}-plan takes ${PLAN_NAMES.join(', ')}`);
+  }
+  const search = flags.get(`${side}-search`);
+  const lessons = flags.get(`${side}-lessons`);
   const params = flags.get(`${side}-params`);
-  return params === undefined ? {kind} : {kind, params};
+  return {
+    kind,
+    params: lessons === undefined ? params : {...withParams({...DEFAULT_PARAMS}, params), lessons: JSON.parse(fs.readFileSync(lessons, 'utf8'))},
+    search: search === undefined ? undefined : JSON.parse(search),
+    judge: flags.get(`${side}-judge`),
+    plan,
+  };
 }
 
 async function main(): Promise<number> {
@@ -631,7 +763,7 @@ async function main(): Promise<number> {
     console.log(USAGE);
     return 0;
   }
-  const flags = new Flags(process.argv.slice(2), ['games', 'a', 'b', 'a-params', 'b-params', ...GAME_FLAGS]);
+  const flags = new Flags(process.argv.slice(2), ['games', 'a', 'b', 'a-params', 'b-params', 'a-search', 'b-search', 'a-judge', 'b-judge', 'a-plan', 'b-plan', 'a-lessons', 'b-lessons', ...GAME_FLAGS]);
   const deals = flags.number('games', 100, (n) => Number.isInteger(n) && n > 0);
   const seed0 = flags.number('seed', 1, (n) => Number.isSafeInteger(n) && n >= 0);
   const jobs = flags.number('jobs', 1, (n) => Number.isInteger(n) && n > 0);
@@ -679,9 +811,10 @@ async function main(): Promise<number> {
     console.log(`A win rate ${percent(s.rate)}, 95% interval ${percent(lo)} to ${percent(hi)} (Wilson over games; ties count half)`);
     console.log(`  paired over deals: ${percent(plo)} to ${percent(phi)}`);
     console.log(`Deals: A won both seats ${s.sweptByA}, B won both ${s.sweptByB}, split or tied ${s.even}`);
-    console.log(`Average VP: A ${s.vpA.toFixed(1)}, B ${s.vpB.toFixed(1)}`);
+    console.log(`Average VP: A ${s.vpA.toFixed(1)}, B ${s.vpB.toFixed(1)}; A leads by ${s.lead.mean.toFixed(1)} ± ${s.lead.error.toFixed(1)}`);
     console.log(`Average length ${s.generations.toFixed(1)} generations; longest ${s.longest?.generations} (seed ${s.longest?.seed})`);
     console.log(`Fallback answers used: ${s.fallbacks}`);
+    describeSearch(results).forEach((line) => console.log(line));
   }
   if (s.failures.length > 0) {
     console.log(`\n${s.failures.length} game(s) failed; their deals are left out of the numbers above:`);
@@ -693,7 +826,7 @@ async function main(): Promise<number> {
   return 0;
 }
 
-if (require.main === module) {
+if (isScript('arena')) {
   if (process.env[WORKER_ENV] === '1') {
     serveDeals();
   } else {

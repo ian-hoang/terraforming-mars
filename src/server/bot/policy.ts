@@ -44,6 +44,8 @@ import {mentions, mentionsWord, titleText} from './text';
 export type Policy = {
   readonly name: string;
   respond(view: PlayerViewModel): Array<InputResponse>;
+  /* Like `respond`, but may leave out everything after the first answer to get there sooner. For simulations. */
+  quick?(view: PlayerViewModel): Array<InputResponse>;
 };
 
 /* One thing the bot could do on its turn, and what it thinks that's worth. */
@@ -81,6 +83,9 @@ const AFTER_FINISHING = 200;
  * opponent's replies in between could turn the end-game model against closing.
  */
 const THIN_LEAD = 10;
+
+/* What selling patents before the last generation must overcome, in M€: it is a last resort for a clogged hand. */
+const SELL_PENALTY = 4;
 
 /* True when a behavior takes plants or card resources from an opponent, which the opponent could still spend. */
 function isAttack(b: Behavior | undefined): boolean {
@@ -201,7 +206,8 @@ class Decider {
   private readonly race: Race;
   private readonly picks: Picks | undefined;
 
-  constructor(view: PlayerViewModel, params: Params, private readonly rng?: Rng) {
+  /* With `quick`, only the first answer matters, so work that can't change it is skipped. */
+  constructor(view: PlayerViewModel, params: Params, private readonly rng?: Rng, private readonly quick = false) {
     this.view = view;
     this.econ = new Econ(view, params);
     this.board = this.econ.board;
@@ -246,9 +252,8 @@ class Decider {
       }
       return [{type: 'and', responses: input.options.map((o) => this.first(o))}];
     case 'initialCards': {
-      const picked = this.picks?.opening(input);
-      const own = this.initialCards(input);
-      return picked === undefined ? [own] : [picked, own];
+      const packages = this.picks?.openings(input) ?? [];
+      return this.quick && packages.length > 0 ? packages : [...packages, this.initialCards(input)];
     }
     case 'option':
       return [{type: 'option'}];
@@ -350,6 +355,10 @@ class Decider {
           moves.push({label: `action: ${c.name}`, value: this.actionNow(c), response: wrap(i, {type: 'card', cards: [c.name]}), tax, effect, attack: isAttack(action)});
         }
       } else if (opt.type === 'card' && mentions(title, 'sell patents')) {
+        if (this.quick && !econ.lastGeneration && opt.cards.length <= SELL_PENALTY && econ.params.playThreshold >= 0) {
+          // Selling this few cards is never worth more than passing.
+          return;
+        }
         const sell = this.cardsToSell(opt);
         if (sell.cards.length > 0) {
           moves.push({
@@ -680,7 +689,7 @@ class Decider {
    * headed (heat and metal get spent, production and tiles stay), with the uncertainty of the game still to play.
    */
   private awardValue(name: string): number {
-    const v = this.race.fundValue(name);
+    const v = this.race.fundValue(name) * this.econ.params.awardWorth + this.econ.lesson(name);
     // Funding early gives the opponent a target and time to catch up; the price ladder rarely punishes waiting.
     return this.econ.gensLeft > this.econ.params.awardHorizon ? v * this.econ.params.awardEarly : v;
   }
@@ -709,7 +718,7 @@ class Decider {
     if (junk.length < input.min) {
       return {cards: [], value: 0};
     }
-    return {cards: junk.map((c) => c.name), value: junk.length - 4};
+    return {cards: junk.map((c) => c.name), value: junk.length - SELL_PENALTY};
   }
 
   /* True when a card in hand can be played this generation, scores something, and fits in `budget` M€. */
@@ -1020,7 +1029,7 @@ class Decider {
       let savings = 0;
       let attack = false;
       if (standard) {
-        gross = STANDARD_PROJECT_VALUES[c.name]?.(econ) ?? 0;
+        gross = (STANDARD_PROJECT_VALUES[c.name]?.(econ) ?? 0) + econ.lesson(c.name);
       } else {
         gross = info === undefined ? 0 : econ.cardValue(info);
         savings = this.handSavings(info) * econ.moneyWeight();
@@ -1075,7 +1084,9 @@ class Decider {
     const info = cardInfo(c.name);
     const cost = c.calculatedCost ?? info?.cost ?? 0;
     const tags = info?.tags ?? [];
-    const payment = buildPayment(cost, {steel: tags.includes(Tag.BUILDING), titanium: tags.includes(Tag.SPACE)}, {...this.econ.me, megacredits: Infinity});
+    const {steel, titanium, steelValue, titaniumValue} = this.econ.me;
+    const purse = {megacredits: Infinity, heat: 0, steel, titanium, steelValue, titaniumValue};
+    const payment = buildPayment(cost, {steel: tags.includes(Tag.BUILDING), titanium: tags.includes(Tag.SPACE)}, purse);
     if (payment === undefined) {
       return cost;
     }
@@ -1146,11 +1157,17 @@ class Decider {
 
     if (mentions(title, 'to buy')) {
       const picked = this.picks?.buy(input, econ.me.megacredits, econ.me.cardCost);
+      if (this.quick && picked !== undefined) {
+        return [{type: 'card', cards: picked}];
+      }
       const own = this.cardsToBuy(input, econ.me.megacredits, econ.me.cardCost);
       return (picked === undefined ? [own] : [picked, own]).map((cards) => ({type: 'card', cards}));
     }
     if (mentions(title, 'keep and pass', 'to keep')) {
       const picked = this.picks?.draft(input);
+      if (this.quick && picked !== undefined) {
+        return [{type: 'card', cards: picked}];
+      }
       const best = this.rank([...input.cards], (c) => this.potential(c));
       const own = respond(best.slice(0, count));
       return picked === undefined ? [own] : [{type: 'card', cards: picked}, own];
@@ -1456,6 +1473,9 @@ class Decider {
       } catch {
         // Skip options the bot can't answer.
       }
+      if (this.quick && result.length > 0) {
+        break;
+      }
     }
     return result;
   }
@@ -1618,6 +1638,13 @@ export class SmartPolicy implements Policy {
       return [];
     }
     return new Decider(view, this.params).answer(view.waitingFor);
+  }
+
+  public quick(view: PlayerViewModel): Array<InputResponse> {
+    if (view.waitingFor === undefined || view.waitingFor.optional === true) {
+      return [];
+    }
+    return new Decider(view, this.params, undefined, true).answer(view.waitingFor);
   }
 
   /* The bot's ranked view of its turn, for explaining what it's thinking. */

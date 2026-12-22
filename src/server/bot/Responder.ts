@@ -1,8 +1,8 @@
 import {IPlayer} from '@/server/IPlayer';
-import {Server} from '@/server/models/ServerModel';
 import {InputResponse} from '@/common/inputs/InputResponse';
 import {Policy} from './policy';
 import {titleText} from './text';
+import {BotView} from './view';
 
 /* Most rejected answers to one input before the bot gives up on it. */
 const MAX_REJECTIONS = 20;
@@ -24,7 +24,7 @@ export class Responder {
     const input = player.getWaitingFor();
     const what = input === undefined ? '?' : `${input.type} "${titleText(input.title)}"`;
     const tried = new Set<string>();
-    let answers = first ?? policy.respond(Server.getPlayerModel(player));
+    let answers = first ?? policy.respond(BotView.of(player));
     let rejections = 0;
     let lastError: unknown = 'no candidate answers';
     while (rejections < MAX_REJECTIONS) {
@@ -40,7 +40,7 @@ export class Responder {
         lastError = e;
         rejections++;
       }
-      answers = policy.respond(Server.getPlayerModel(player));
+      answers = policy.respond(BotView.of(player));
     }
     throw new Error(`${player.name} stuck on ${what}: ${lastError instanceof Error ? lastError.message : String(lastError)}`);
   }

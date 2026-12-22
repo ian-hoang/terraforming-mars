@@ -15,6 +15,7 @@ import {CardInfo, cardInfo} from './cards';
 import {HAND_SHARE, OTHER_TAG_RATE, TAG_RATE} from './knowledge';
 import {titleText, mentions} from './text';
 import {OpeningBook} from './book';
+import {BotView} from './view';
 
 /* A card on offer, with the net value of holding it. */
 type Candidate = {
@@ -41,23 +42,13 @@ const UNIT_NAMES: ReadonlyArray<UnitName> = ['megacredits', 'steel', 'titanium',
 const HAND_WEIGHT = 0.6;
 const DEALT_WEIGHT = 0.4;
 
-/* M€ the opening keeps back from buying cards, for playing them. */
-const OPENING_RESERVE = 10;
-
-/* What each card already picked takes off the next one's appeal, since every extra card is less likely to get played. */
-const PICK_STEP = 0.5;
-
-/* Hand size above which each card in hand makes buying another less appealing, and by how much. */
+/* Hand size above which each card in hand makes buying another less appealing. */
 const HAND_FREE = 6;
-const HAND_STEP = 0.5;
-
-/* Share of `Econ.attack` a draft pick counts for keeping a card away from the opponent. */
-const DENIAL = 0.5;
 
 /*
  * The bot's choices of cards to hold: the opening package, what to buy, and what to keep from a draft hand.
  *
- * Every method returns undefined when it has no opinion, and the policy's own logic decides.
+ * Methods return nothing (undefined, or an empty list) when they have no opinion, and the policy's own logic decides.
  */
 export class Picks {
   private readonly cardShifts = new Map<CardName, number>();
@@ -68,20 +59,20 @@ export class Picks {
   constructor(public readonly econ: Econ) {}
 
   /*
-   * Chooses the corporation, the preludes and the starting cards together.
+   * Chooses the corporation, the preludes and the starting cards together, best package first.
    *
    * Every corporation is tried with every pair of preludes, and each package gets the starting cards that suit it:
    * its discounts, its metals, its starting M€ after what the preludes pay or charge, its tags and the global
    * parameters its preludes raise.
    */
-  public opening(input: SelectInitialCardsModel): InputResponse | undefined {
+  public openings(input: SelectInitialCardsModel): Array<InputResponse> {
     let corporations: SelectCardModel | undefined;
     let preludes: SelectCardModel | undefined;
     let projects: SelectCardModel | undefined;
     for (const opt of input.options) {
       const title = titleText(opt.title);
       if (opt.type !== 'card') {
-        return undefined;
+        return [];
       } else if (mentions(title, 'corporation')) {
         corporations = opt;
       } else if (mentions(title, 'prelude')) {
@@ -89,36 +80,35 @@ export class Picks {
       } else if (mentions(title, 'initial cards', 'project')) {
         projects = opt;
       } else {
-        return undefined;
+        return [];
       }
     }
     if (corporations === undefined || projects === undefined) {
-      return undefined;
+      return [];
     }
     const sets = preludes === undefined ? [[]] : Picks.choose(preludes.cards.map((c) => c.name), preludes.max);
-    let best: Package | undefined;
+    const packages: Array<Package> = [];
     for (const corp of corporations.cards) {
       for (const set of sets) {
         const p = this.package(corp.name, set, projects);
-        if (p !== undefined && (best === undefined || p.value > best.value)) {
-          best = p;
+        if (p !== undefined) {
+          packages.push(p);
         }
       }
     }
-    if (best === undefined) {
-      return undefined;
-    }
-    const chosen = best;
-    const responses = input.options.map((opt: PlayerInputModel): InputResponse => {
-      if (opt === corporations) {
-        return {type: 'card', cards: [chosen.corporation]};
-      }
-      if (opt === preludes) {
-        return {type: 'card', cards: [...chosen.preludes]};
-      }
-      return {type: 'card', cards: [...chosen.cards]};
+    packages.sort((a, b) => b.value - a.value);
+    return packages.map((chosen) => {
+      const responses = input.options.map((opt: PlayerInputModel): InputResponse => {
+        if (opt === corporations) {
+          return {type: 'card', cards: [chosen.corporation]};
+        }
+        if (opt === preludes) {
+          return {type: 'card', cards: [...chosen.preludes]};
+        }
+        return {type: 'card', cards: [...chosen.cards]};
+      });
+      return {type: 'initialCards', responses};
     });
-    return {type: 'initialCards', responses};
   }
 
   /* Every way to choose `k` items from `items`, in order. */
@@ -161,12 +151,12 @@ export class Picks {
       potential: holder.potential(x.info, Picks.metalCost(econ, x.info, x.cost, metals, true)) + x.shift,
     }));
     const cardCost = me.cardCost;
-    const budget = Math.min(me.megacredits - OPENING_RESERVE, Picks.cardMoney(corp));
+    const budget = Math.min(me.megacredits - econ.params.openingReserve, Picks.cardMoney(corp));
     const cards = Picks.chooseCards(econ, candidates, budget, cardCost, projects.max, 0);
     let cardsValue = 0;
     cards.forEach((name, i) => {
       const potential = candidates.find((c) => c.name === name)?.potential ?? 0;
-      cardsValue += potential - cardCost * econ.moneyWeight() - PICK_STEP * i;
+      cardsValue += potential - cardCost * econ.moneyWeight() - econ.params.pickStep * i;
     });
     const corpValue = this.econ.corporationValue(corporation) + this.corporationShift(corporation);
     const preludeValue = preludes.reduce((acc, p) => acc + this.econ.preludeValue(p) + this.preludeShift(p), 0);
@@ -182,13 +172,13 @@ export class Picks {
    * M€ the opening book moves the bot's estimate of a card in its opening hand: toward what holding the card from
    * the start turned out to be worth.
    *
-   * 0 for a card the book doesn't have.
+   * Only what experience adds for a card the book doesn't have.
    */
   private cardShift(name: CardName): number {
     let shift = this.cardShifts.get(name);
     if (shift === undefined) {
       const worth = OpeningBook.card(name);
-      shift = worth === undefined ? 0 : this.bookShare * (worth - this.econ.cardPotential(name));
+      shift = (worth === undefined ? 0 : this.bookShare * (worth - this.econ.cardPotential(name))) + this.lesson(name);
       this.cardShifts.set(name, shift);
     }
     return shift;
@@ -198,25 +188,30 @@ export class Picks {
    * M€ the opening book moves the bot's estimate of a corporation: toward where the book puts it among the
    * corporations it has.
    *
-   * 0 for a corporation the book doesn't have.
+   * Only what experience adds for a corporation the book doesn't have.
    */
   private corporationShift(name: CardName): number {
     const worth = OpeningBook.corporation(name);
     if (worth === undefined) {
-      return 0;
+      return this.lesson(name);
     }
     this.corporationMean ??= sum(OpeningBook.corporations.map((c) => this.econ.corporationValue(c))) / OpeningBook.corporations.length;
-    return this.bookShare * (this.corporationMean + worth - this.econ.corporationValue(name));
+    return this.bookShare * (this.corporationMean + worth - this.econ.corporationValue(name)) + this.lesson(name);
   }
 
   /* M€ the opening book moves the bot's estimate of a prelude, as `corporationShift` does for a corporation. */
   private preludeShift(name: CardName): number {
     const worth = OpeningBook.prelude(name);
     if (worth === undefined) {
-      return 0;
+      return this.lesson(name);
     }
     this.preludeMean ??= sum(OpeningBook.preludes.map((p) => this.econ.preludeValue(p))) / OpeningBook.preludes.length;
-    return this.bookShare * (this.preludeMean + worth - this.econ.preludeValue(name));
+    return this.bookShare * (this.preludeMean + worth - this.econ.preludeValue(name)) + this.lesson(name);
+  }
+
+  /* M€ experience adds to an opening pick. */
+  private lesson(name: CardName): number {
+    return this.econ.params.lessons[name]?.opening ?? 0;
   }
 
   /*
@@ -292,7 +287,7 @@ export class Picks {
       if (chosen.length >= max || (chosen.length + 1) * cardCost > budget) {
         break;
       }
-      if (c.potential - cardCost * econ.moneyWeight() < econ.params.buyThreshold + penalty + chosen.length * PICK_STEP) {
+      if (c.potential - cardCost * econ.moneyWeight() < econ.params.buyThreshold + penalty + chosen.length * econ.params.pickStep) {
         break;
       }
       chosen.push(c.name);
@@ -309,7 +304,7 @@ export class Picks {
     const econ = this.econ;
     const holder = new Holder(econ, Holder.supplyOf(econ.view.cardsInHand, HAND_WEIGHT));
     const candidates = input.cards.map((c) => ({name: c.name, potential: this.holding(holder, c)}));
-    const penalty = Math.max(0, econ.me.cardsInHandNbr - HAND_FREE) * HAND_STEP;
+    const penalty = Math.max(0, econ.me.cardsInHandNbr - HAND_FREE) * econ.params.handStep;
     const chosen = Picks.chooseCards(econ, candidates, budget, cardCost, input.max, penalty);
     for (const c of [...candidates].sort((a, b) => b.potential - a.potential)) {
       if (chosen.length >= input.min) {
@@ -366,7 +361,7 @@ export class Picks {
         {steel: opponent.steel, titanium: opponent.titanium}, false);
       denied.set(c.name, Math.max(0, theirHolder.potential(info, theirCost) - opponent.cardCost * theirs.moneyWeight()));
     }
-    const weight = econ.attack() * DENIAL;
+    const weight = econ.attack() * econ.params.denial;
     const score = (name: CardName) => {
       const passed = input.cards.filter((c) => c.name !== name).map((c) => denied.get(c.name) ?? 0);
       return Math.max(0, mine.get(name) ?? 0) - weight * Math.max(0, ...passed);
@@ -430,7 +425,7 @@ class Holder {
     if (delay > e.gensLeft + 0.5) {
       return -10;
     }
-    return e.heldValue(e.cardValue(info, Math.max(0, e.gensLeft - delay)), cost, delay);
+    return e.heldValue(info, Math.max(0, e.gensLeft - delay), cost, delay);
   }
 }
 
@@ -442,13 +437,12 @@ class Hypothesis {
     for (const t of Object.values(Tag)) {
       tags[t] = (tags[t] ?? 0) + 30;
     }
-    return {...view, thisPlayer: {...view.thisPlayer, tags}};
+    return BotView.with(view, {thisPlayer: BotView.with(view.thisPlayer, {tags})});
   }
 
   /* Builds the view from another player's seat, with only what is public: their hand is unknown, so empty. */
   public static seat(view: PlayerViewModel, player: PublicPlayerModel): PlayerViewModel {
-    return {
-      ...view,
+    return BotView.with(view, {
       color: player.color,
       thisPlayer: player,
       cardsInHand: [],
@@ -461,7 +455,7 @@ class Hypothesis {
       ceoCardsInHand: [],
       pickedCorporationCard: [],
       waitingFor: undefined,
-    };
+    });
   }
 
   /*

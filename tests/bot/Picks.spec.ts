@@ -32,7 +32,7 @@ describe('Picks', () => {
         {...projects, cards: cards.map((name) => ({name}))},
       ],
     };
-    return new Picks(new Econ(view, {...params, ...knobs})).opening(opening);
+    return new Picks(new Econ(view, {...params, ...knobs})).openings(opening)[0];
   }
 
   /* The corporation and the project cards an opening answer keeps. */
@@ -63,7 +63,7 @@ describe('Picks', () => {
     const [/* game */, player] = testGame(2, {skipInitialCardSelection: false, expansions: {prelude: true}});
     const view = Server.getPlayerModel(player);
     const input = view.waitingFor as SelectInitialCardsModel;
-    const answer = new Picks(new Econ(view, params)).opening(input);
+    const answer = new Picks(new Econ(view, params)).openings(input)[0];
     expect(answer?.type).eq('initialCards');
     if (answer?.type !== 'initialCards') {
       return;
@@ -92,7 +92,7 @@ describe('Picks', () => {
       ],
     };
 
-    const answer = new Picks(new Econ(view, params)).opening(opening);
+    const answer = new Picks(new Econ(view, params)).openings(opening)[0];
     if (answer?.type !== 'initialCards') {
       expect.fail('no opening package');
     }

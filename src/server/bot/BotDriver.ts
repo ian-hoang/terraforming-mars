@@ -1,14 +1,22 @@
 import {IGame} from '@/server/IGame';
 import {IPlayer} from '@/server/IPlayer';
-import {GameId} from '@/common/Types';
+import {GameId, PlayerId} from '@/common/Types';
 import {Phase} from '@/common/Phase';
 import {InputResponse} from '@/common/inputs/InputResponse';
 import {GameLoader} from '@/server/database/GameLoader';
-import {Server} from '@/server/models/ServerModel';
 import {stringToNumber} from '@/server/database/utils';
+import {Judge} from './judge';
 import {SmartPolicy} from './policy';
-import {DEFAULT_SEARCH_OPTIONS, Lookahead} from './search';
+import {DEFAULT_SEARCH_OPTIONS, Lookahead, SearchOptions} from './search';
 import {Responder} from './Responder';
+import {ThreadCrew} from './ThreadCrew';
+import {BotView} from './view';
+
+/*
+ * How the bot looks ahead against a person. There is time to look at more options, and more patiently, than in matches
+ * between bots. After this many simulations more thinking hardly helps, however fast the machine is.
+ */
+const LIVE_OPTIONS: Partial<SearchOptions> = {candidates: 16, details: 6, openings: 12, giveUp: 2, maxSimulations: 400};
 
 /**
  * Plays every seat marked `isBot`.
@@ -28,18 +36,24 @@ export class BotDriver {
    * Set from the environment when the server starts (see `searchFromEnvironment`). Tests may replace it.
    */
   public static search: Lookahead | undefined = BotDriver.searchFromEnvironment(process.env);
+  /** What each bot was last said to be up to, by player id. Only kept when BOT_EXPLAIN is on. */
+  private static readonly goals = new Map<PlayerId, string>();
 
   /**
    * Builds the lookahead `env` asks for.
    *
-   * Search is on unless BOT_SEARCH is 0 or false. BOT_SEARCH_MS sets its time per decision, in ms (default 1000).
+   * Search is on unless BOT_SEARCH is 0 or false. BOT_SEARCH_MS sets its time per decision, in ms, and BOT_THREADS how
+   * many threads it thinks on: 0 to stay on the server's own, by default as many as the machine can spare.
    */
   public static searchFromEnvironment(env: Readonly<Record<string, string | undefined>>): Lookahead | undefined {
     const flag = env.BOT_SEARCH?.trim().toLowerCase();
     if (flag === '0' || flag === 'false') {
       return undefined;
     }
-    return new Lookahead(BotDriver.policy, {budgetMs: stringToNumber(env.BOT_SEARCH_MS, DEFAULT_SEARCH_OPTIONS.budgetMs)});
+    const options = {...LIVE_OPTIONS, budgetMs: stringToNumber(env.BOT_SEARCH_MS, DEFAULT_SEARCH_OPTIONS.budgetMs)};
+    const threads = stringToNumber(env.BOT_THREADS, ThreadCrew.affordable());
+    const crew = threads > 0 ? new ThreadCrew(threads, {winShare: DEFAULT_SEARCH_OPTIONS.winShare}) : undefined;
+    return new Lookahead(BotDriver.policy, options, Judge.standard(), undefined, crew);
   }
 
   /** Makes sure any bot in `game` with a pending choice gets to answer it. Safe to call as often as you like. */
@@ -72,7 +86,7 @@ export class BotDriver {
     if (bot === undefined) {
       return false;
     }
-    return this.answer(game, bot, this.policy.respond(Server.getPlayerModel(bot)));
+    return this.answer(game, bot, this.policy.respond(BotView.of(bot)));
   }
 
   /**
@@ -86,16 +100,27 @@ export class BotDriver {
   public static async playOneSearching(game: IGame, isCurrent: () => Promise<boolean> = () => Promise.resolve(true)): Promise<boolean> {
     const search = this.search;
     const bot = this.nextBot(game);
-    if (search === undefined || bot === undefined || !search.applies(game, bot)) {
+    if (search === undefined || bot === undefined) {
       return this.playOne(game);
     }
     const input = bot.getWaitingFor();
-    const view = Server.getPlayerModel(bot);
+    const view = BotView.of(bot);
     const answers = await search.rankAsync(game, bot, this.policy.respond(view));
     if (bot.getWaitingFor() !== input || !await isCurrent()) {
       return true;
     }
+    if (process.env.BOT_EXPLAIN === '1') {
+      this.explain(game, bot, search.goal(bot));
+    }
     return this.answer(game, bot, answers);
+  }
+
+  /** Tells the console, not the players, when `bot` changes its mind about what it is up to. */
+  private static explain(game: IGame, bot: IPlayer, goal: string): void {
+    if (this.goals.get(bot.id) !== goal) {
+      this.goals.set(bot.id, goal);
+      console.log(`${bot.name}, generation ${game.generation}: ${goal}`);
+    }
   }
 
   /**

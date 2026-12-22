@@ -61,6 +61,7 @@ function computeAdjacency(mars: ReadonlyArray<SpaceModel>): ReadonlyMap<SpaceId,
 
 /* A read-only view of Mars built from the public board model, with hex adjacency. */
 export class BoardView {
+  private static readonly views = new WeakMap<ReadonlyArray<SpaceModel>, BoardView>();
   private readonly byId = new Map<SpaceId, SpaceModel>();
   private readonly adjacency: ReadonlyMap<SpaceId, ReadonlyArray<SpaceId>>;
   private readonly adjacentCache = new Map<SpaceId, ReadonlyArray<SpaceModel>>();
@@ -81,6 +82,16 @@ export class BoardView {
       adjacencyByLayout.set(key, adjacency);
     }
     this.adjacency = adjacency;
+  }
+
+  /* The view of these spaces, shared by everyone who asks about the same array. */
+  public static of(spaces: ReadonlyArray<SpaceModel>): BoardView {
+    let view = this.views.get(spaces);
+    if (view === undefined) {
+      view = new BoardView(spaces);
+      this.views.set(spaces, view);
+    }
+    return view;
   }
 
   public get(id: SpaceId): SpaceModel | undefined {

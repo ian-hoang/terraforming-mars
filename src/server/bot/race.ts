@@ -110,6 +110,8 @@ function sigmoid(x: number): number {
  */
 export class Race {
   private readonly me: Color;
+  /* Chances of finishing first as things stand, by award. */
+  private readonly chances = new Map<string, number>();
 
   constructor(private readonly econ: Econ) {
     this.me = econ.me.color;
@@ -175,7 +177,7 @@ export class Race {
     const econ = this.econ;
     const m = this.milestones.find((x) => x.name === name);
     const theirs = m === undefined ? 0 : this.reach(this.opponentDistance(m));
-    return 5 * econ.vp() * (1 + econ.attack() * theirs) - MILESTONE_COST * econ.moneyWeight();
+    return 5 * econ.vp() * (1 + econ.attack() * theirs) * econ.params.milestoneWorth - MILESTONE_COST * econ.moneyWeight();
   }
 
   /* Chance that a player `d` steps from a milestone gets there before the game ends. */
@@ -233,8 +235,8 @@ export class Race {
 
   /*
    * Value of completing a milestone the bot doesn't hold yet: the claim it can then make at once, less the chance it
-   * would have made the claim anyway before an opponent took it. Progress short of completing is not counted; the
-   * moves that make it are valued on their own merits.
+   * would have made the claim anyway before an opponent took it. Progress short of completing counts for a
+   * `milestoneStep` share of what it adds to that chance.
    *
    * `cashAfter` is the M€ the bot holds once the move is paid for.
    */
@@ -248,12 +250,14 @@ export class Race {
         continue;
       }
       const d = this.distance(m, this.me);
-      if (d === undefined || d === 0 || this.milestoneDelta(m.name, e) < d) {
+      const made = this.milestoneDelta(m.name, e);
+      const share = d !== undefined && made < d ? this.econ.params.milestoneStep : 1;
+      if (d === undefined || d === 0 || made <= 0 || share === 0) {
         continue;
       }
       const theirs = this.opponentDistance(m);
-      const gain = Math.max(0, this.chance(m.name, 0, theirs, cashAfter) - this.chance(m.name, d, theirs, cashAfter));
-      v += gain * this.claimValue(m.name);
+      const gain = Math.max(0, this.chance(m.name, Math.max(0, d - made), theirs, cashAfter) - this.chance(m.name, d, theirs, cashAfter));
+      v += share * gain * this.claimValue(m.name);
     }
     return v;
   }
@@ -378,14 +382,31 @@ export class Race {
 
   /* Chance the bot finishes first on the award, `extra` points better off than projected. */
   private winChance(a: FundedAwardModel, extra = 0): number {
+    let chance = extra === 0 ? this.chances.get(a.name) : undefined;
+    if (chance === undefined) {
+      chance = this.forecastChance(a, extra);
+      if (extra === 0) {
+        this.chances.set(a.name, chance);
+      }
+    }
+    return chance;
+  }
+
+  private forecastChance(a: FundedAwardModel, extra: number): number {
     const mine = this.awardForecast(a.name, this.me) + extra;
     const others = this.econ.opponents.map((o) => this.awardForecast(a.name, o.color));
     if (others.length === 0) {
       return 1;
     }
     const margin = mine - Math.max(...others);
-    const sigma = (AWARD_SPREAD[a.name] ?? 1.5) * Math.sqrt(0.5 + this.econ.gensLeft);
+    const sigma = this.econ.params.awardSpread * (AWARD_SPREAD[a.name] ?? 1.5) * Math.sqrt(0.5 + this.econ.gensLeft);
     return sigmoid(1.7 * margin / sigma);
+  }
+
+  /* Chance the bot finishes first on the award `name`, or 0.5 when the game doesn't have it. */
+  public awardChance(name: string): number {
+    const a = this.awards.find((x) => x.name === name);
+    return a === undefined ? 0.5 : this.winChance(a);
   }
 
   /* Value to the bot of an award being funded, from its chance of finishing first. */

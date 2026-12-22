@@ -14,9 +14,18 @@ watch its moves land; set `BOT_DELAY_MS` to change that. Bot seats are saved wit
 after a server restart. If the game rejects one of its moves, the bot looks at the table again and answers from
 there (`Responder.ts`), so a rejected move can't freeze your game.
 
-Late in the game the built-in bot also looks a few moves ahead (see [Lookahead](#lookahead)). `BOT_SEARCH=0`
-turns that off, and `BOT_SEARCH_MS` (default 1000) caps its thinking time per decision. It rarely needs the whole
-second: about a quarter of one per late move in a standard game, about half with every expansion on.
+The built-in bot thinks ahead at every choice (see [Lookahead](#lookahead)), on as many threads as the machine can
+spare. Settings, all environment variables of the server:
+
+| Variable | What it does |
+| --- | --- |
+| `BOT_SEARCH_MS` | Most thinking time per decision, in ms (default 2000). It often needs less. The opening gets 4 times as much, and settling on a plan twice |
+| `BOT_THREADS` | Threads to think on. By default one less than the machine has cores, up to 8, at 100 to 150 MB each. 0 thinks on the server's own thread |
+| `BOT_SEARCH=0` | No thinking ahead: an instant, weaker opponent |
+| `BOT_EXPLAIN=1` | Prints what the bot is up to in the server's console, whenever it changes its plan. Don't peek mid-game |
+
+On 4 cores you wait 2 seconds for a typical move, and 3 to 4 minutes over a whole game. With all expansions on there is
+much more to choose from, and it adds up to about 11 minutes. Set `BOT_SEARCH_MS` to 1000 if that's too long.
 
 ### Or: put the bot in any seat from a terminal
 
@@ -79,42 +88,84 @@ On top of the single-move valuations:
   the M€ for the tax, bonus steps included. **Colonies** (`colonies.ts`): it values a trade by what the colony
   pays now, not by the highest track marker.
 
+### Lessons
+
+Rules of thumb only go so far, so the bot also learned from its own games. That goes in a circle:
+
+1. **Play and record** (`bot/record.ts`). Bots play tens of thousands of games, with openings, styles and the odd
+   move shaken up. About 50 positions of each game are written down, with how the game ended.
+2. **Train a judge** (`bot/train.py`, `src/server/bot/judge.ts`). Four small neural networks learn to say from a
+   position who will win and by how much. They get what a seat can see: the board, both players' resources, tags and
+   production, and every card by name. Each card has a learned fingerprint, and the network mixes the fingerprints of all
+   the cards on the table with each other and with the state of the game. That is where the bot's sense of card
+   combinations comes from: nobody wrote down that Insects and Birds are better with Ecoline, or Mass Converter and
+   Quantum Extractor with Mars University, but the judge says so. See for yourself with
+   `npx tsx bot/synergies.ts Ecoline`.
+3. **Teach the bot** (`bot/teach.ts`, `lessons.json`, `book.json`). The judge is good but slow, and the prices are fast
+   but rough. So the judge is asked what every card is worth in hand and on the table in hundreds of games, and where it
+   disagrees with the bot's prices on average, the difference becomes a lesson. The same goes for the opening
+   book. Then back to step 1 with the better bot.
+
 ### Lookahead
 
-From generation 9 on (or once 12 or fewer global steps are left), the built-in bot double-checks its choice
-before each action (`search.ts`). It takes its top 3 moves plus passing, plays each one forward to the end of
-the generation in up to 24 copies of the game, and switches away from its first choice only when another move
-scores clearly better on average.
+At every choice (`search.ts`), from the opening to the last action, the bot plays its best options forward in many
+copies of the game, through this generation and the next two. The judge looks at each copy after every generation, and
+the bot goes with the option that does best. That covers corporations and preludes, drafting, buying, every action, and
+details like where a tile goes. Near the end there's nothing left to judge: the copies are played to the final score.
 
 In those copies every hidden card is re-dealt at random: the deck order, the discard pile and your hand. The
-copies never see the real ones, so this is still a bot that only knows what its seat knows. What it mostly
-changes: it sells spare cards before passing, stops buying engine in the second-to-last generation, and reorders
-its last-generation spending.
+copies never see the real ones, so this is still a bot that only knows what its seat knows. All options are tried in the
+same copies, so luck cancels out. And because a few lucky copies prove little, an option has to beat the bot's own first
+choice by more than its second choices usually seem to (`contest.ts`).
+
+### Plans
+
+At the start of every generation the bot settles on a goal (`plans.ts`): race to end the game, build an engine, grow
+greeneries around its cities, collect science tags, hold you back, and so on. Each plan makes some things worth more to
+it. It plays a few generations toward every one of them, has the judge compare where that leads, and sticks to its plan
+unless another looks clearly better, which happens about three times a game. Choosing plans is worth about 3 points a
+game to a bot that does no other thinking. All generation long it then prices its options with the plan in mind.
 
 ## How strong is it
 
 All of this is bot against bot, on paired deals (every deal is played twice, once from each seat, so both bots
-get the same cards and the same luck). 2 players, Tharsis, Corporate Era + Prelude, draft on.
+get the same cards and the same luck). 2 players, Tharsis, Corporate Era + Prelude, draft on, unless it says otherwise.
 
-| Match | Win rate | 95% interval |
+| Match | Win rate | 95% interval | Average lead |
+| --- | --- | --- | --- |
+| The full bot vs the last version without a judge, lookahead on for both | 81% | 70 to 89 | 16 points |
+| The plain bot (no lookahead) vs that version's plain bot | 62% | 58 to 66 | 5 points |
+| The same with Venus, Colonies, Turmoil, Prelude 2 and promo cards | 68% | 63 to 73 | 15 points |
+| The full bot vs the plain one, with the same five expansions (16 games) | 94% | 72 to 99 | 46 points |
+| The last version vs the first one in `bot/baseline/` | 96% and up | | 38 points |
+
+The full bot also won 7 of 8 games against the plain one on Hellas and 5 of 8 without the draft. That's too few games to
+say more than that it works there.
+
+It thought through about 30 simulated futures per decision in these matches. Against you it gets as many as
+fit into its thinking time, several times that on most machines.
+
+Part of every game is luck. In the first match the full bot won 20 of the 32 deals from both seats and none was lost from
+both. But in the other 12 the same seat won no matter which bot sat in it: the cards decided. So no bot or person wins
+them all.
+
+For comparison with people: two copies of the plain bot finish a game in about 11 generations with 100 points each. The
+top-100 players on Board Game Arena average 10.3 generations and 95 points in 2-player games with Prelude. That says its
+pace is in the right place, not that it would beat them. None of this is a measurement against people. Games against you
+are the real test.
+
+What thinking further ahead is worth was measured directly. For 117 turns from its games, every option was played out to
+the real end of the game 24 times, and the judge's opinions were checked against that:
+
+| The judge looks after | A claimed point is really worth | Share of the truth it explains |
 | --- | --- | --- |
-| The bot before its prices were checked (below), no lookahead, vs the first version in `bot/baseline/` | 96% | 95 to 98 |
-| That same bot with lookahead vs without | 57% | 55 to 59 |
-| Today's bot vs that bot, both without lookahead | 60% | 59 to 62 |
+| this generation | 0.70 | 60% |
+| the next one | 0.95 | 75% |
+| the one after that | 0.92 | 76% |
 
-The first row holds up on the other setups too: 93 to 98% on Hellas and Elysium, without the draft, without
-Prelude, and with Venus, Colonies, Turmoil, Prelude 2 or all five expansions on. So does the second, by a little
-less: 55% with Turmoil (51 to 58) and 56% with all five expansions (51 to 60). The lookahead rows were measured
-with its full 24 simulations per decision, which the default thinking time allows on a machine that isn't busy.
+So the bot weighs all three views together, which works best with the handful of simulations it can afford.
 
-Two copies of today's bot finish a game in about 11 generations with 99 points each. For comparison, the
-top-100 players on Board Game Arena average 10.3 generations and 95 points in 2-player games with Prelude. So its
-points per generation are close to strong human pace (8.8 against 9.2), but it gets there with fewer cards (30
-played against 35).
-
-None of this is a measurement against people. Games against you are the real test.
-
-What moved the needle, each measured against the bot just before the change:
+Before the judge, these moved the needle, each measured against the bot just before the change:
 
 | Change | Win rate |
 | --- | --- |
@@ -156,10 +207,12 @@ in `econ.ts`: a card's action was priced as if every future use were worth what 
 per tag expected too many tags. The rest is the opening book (`book.ts`, behind `book` in `DEFAULT_PARAMS`): the
 bot moves its own estimate of an opening pick most of the way to the measured one.
 
-Together that is 60% against the bot before (59 to 62, 4,000 games). On other setups, 300 deals each: 57 to 66%
-on Hellas, Elysium, without the draft, without Prelude, and with Turmoil, Prelude 2 or the promo cards; 54% with
-Venus and 53% with Colonies (51 to 56). With all five expansions on at once it is level (51%, 49 to 53): those
-games run 14 generations, and the prices were measured in 11-generation ones.
+Together that was 60% against the bot before (59 to 62, 4,000 games).
+
+The judge has since taken over this job. It agrees with those coin-flip games: its opening book, made by `teach.ts` in a
+few minutes, matches theirs with a correlation of 0.96 for corporations and for preludes. On cards in hand it disagreed
+with the bot's own prices a lot. On average they were right to half an M€, but for telling one card from another the
+bot's prices did no better than giving every card the same one. That is what the lessons fixed.
 
 What the same measurements ruled out:
 
@@ -173,20 +226,50 @@ What the same measurements ruled out:
 | Count plant production as fading slower than income (`plantPatience`) | no better than full-price plants alone |
 | Use the opening book for later buys and draft picks too | no better than the opening alone |
 
-The scripts that made these measurements are not in the repo. The opening book's numbers go with how the bot
-plays today, so measure again if its play changes a lot: random openings, then a least-squares fit of the final
-lead on what each side took.
+And these, tried on the way to the judge:
+
+| Idea | Result |
+| --- | --- |
+| Pay for idle M€ by pricing it lower the more there is | 0 to 2 points worse at every setting |
+| Nudge 1,100 prices at random in 13,000 games and follow what won | 1 to 8 points worse: with everything shaken up at once, other prices are best |
+| For the judge: bigger networks, longer training, a second pass on smoothed results | no better, or worse |
+| Score positions by the chance to win instead of the lead | the same |
+| Sort the options with short simulations first, then think longer about the best few | only better with under a second to think |
 
 ## Making it stronger
 
+Measure first. These play matches:
+
 ```bash
-npx tsx bot/arena.ts --games 300 --a default --b baseline --jobs 3                         # today's bot vs the first version
+npx tsx bot/arena.ts --games 300 --a default --b baseline --jobs 3                         # the plain bot vs the first version
 npx tsx bot/arena.ts --games 300 --a default --a-params discount=0.9 --b default --jobs 3  # try a knob
-npx tsx bot/arena.ts --games 100 --a search --b default --jobs 3                           # lookahead vs none
+npx tsx bot/arena.ts --games 30 --a judge --b default --jobs 3                             # the full bot vs the plain one
+npx tsx bot/arena.ts --games 30 --a judge --a-search '{"candidates":4}' --b judge --jobs 3 # try a search setting
 npx tsx bot/arena.ts --games 100 --a default --b baseline --expansions venus,colonies,turmoil --board hellas
-npx tsx bot/tune.ts --knobs discount,vpEarly --games 600 --jobs 3 --dry-run                # self-play tuning
 npx tsx bot/arena.ts --help
 ```
+
+And this is one lap of learning. It takes an hour or two on 4 cores, most of it playing games:
+
+```bash
+npx tsx bot/record.ts --games 40000 --jobs 4 --out local/positions
+npx tsx bot/attributes.ts --out local/cards.json
+python3 bot/train.py --data local/positions --cards local/cards.json --out src/server/bot/judge.json  # needs numpy, jax, optax
+npx tsx bot/teach.ts --games 400 --openings 30000 --jobs 4 --out local/taught
+npx tsx bot/arena.ts --games 300 --a default --a-lessons local/taught/lessons.json --b default --seed 900000 --jobs 4
+```
+
+If the new lessons win, copy them and the new opening book from `local/taught` to `src/server/bot/`.
+
+More games make a better judge, and a better judge makes a better bot in every way. Three things to know:
+
+- The judge only understands positions described the way its training data was, so anything that changes
+  `position.ts` means recording again from scratch. The prices it was trained with are saved with it, so those are free to
+  change.
+- The bot has to know how much luck there is in a simulation, or it falls for flukes. That is `priors` in `search.ts`,
+  and it depends on how far ahead the bot looks: after `looks` changed from one generation to three, the old numbers had
+  it change its mind on two out of three purchases, for nothing. Measure them again when you change `looks`.
+- Bundling the scripts with esbuild first makes them about a third faster.
 
 `--games` counts deals, and each deal is two games. The arena prints the win rate with a 95% interval, both over
 games and over deals. Believe a change when the low end of the interval clears 50% on seeds you didn't tune on;
@@ -209,28 +292,38 @@ expansions on. The landscape near those values is flat. The losing directions ar
 | Longer game clock (shift 1.5 → 2.5) | 46% |
 | Longer clock and VP worth more early (shift 3, 3.5 M€) | 40% |
 
-Files: the bot's brain lives in `src/server/bot/`: `policy.ts` (decisions), `econ.ts` (valuations and knobs),
-`endgame.ts` (game clock and endings), `race.ts` (milestones and awards), `knowledge.ts` (code-only cards),
-`picks.ts` (openings, buying, drafting), `book.ts` (opening book), `politics.ts` (Turmoil), `colonies.ts`,
-`search.ts` (lookahead), `territory.ts` (map play, switched off),
-`board.ts` (map adjacency), `payment.ts`, `cards.ts` (static card data), `Responder.ts` (answers a prompt, and
-again when the game rejects a move), and `BotDriver.ts` (plays bot seats on the server). The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, created through
-`src/server/routes/ApiCreateBotGame.ts`. This folder has the tools: `live.ts`, `arena.ts`, `tune.ts`, and the
-frozen `baseline/`. Tests are in `tests/bot/`.
+Files: the bot's brain lives in `src/server/bot/`.
+
+- Prices: `policy.ts` (decisions), `econ.ts` (valuations and knobs), `lessons.json` (what the judge taught it),
+  `endgame.ts` (game clock and endings), `race.ts` (milestones and awards), `knowledge.ts` (code-only cards),
+  `picks.ts` (openings, buying, drafting), `book.ts` and `book.json` (opening book), `politics.ts` (Turmoil),
+  `colonies.ts`, `territory.ts` (map play, switched off).
+- Thinking ahead: `search.ts` (what to look ahead on), `plans.ts` (goals), `simulator.ts` (plays options out),
+  `contest.ts` (picks the winner), `snapshot.ts` (copies and re-deals games), `position.ts` and `judge.ts` with
+  `judge.json` (who is winning), `ThreadCrew.ts` and `crewWorker.ts` (threads).
+- The rest: `view.ts` (what a seat sees), `board.ts` (map adjacency), `payment.ts`, `cards.ts` (static card data),
+  `Responder.ts` (answers a prompt, and again when the game rejects a move), and `BotDriver.ts` (plays bot seats on
+  the server).
+
+The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, created through
+`src/server/routes/ApiCreateBotGame.ts`. This folder has the tools: `live.ts`, `arena.ts`, `tune.ts`, `record.ts`,
+`attributes.ts`, `train.py`, `teach.ts`, `synergies.ts`, and the frozen `baseline/`. Tests are in `tests/bot/`.
 
 ## Known weaknesses
 
-- It has never been measured against people, and self-play tuning can overfit to beating itself.
-- It gets fewer cards than strong humans do: about 35 a game (26 bought, 9 drawn for free) against 49 for the
-  top-100 players, who keep 8 opening cards to its 4 and draw twice as many. Buying more of the cards it is offered
-  doesn't help it (see "Checking its prices"), so the gap is in which cards it can make pay.
-- Lookahead only runs late in the game and only to the end of the generation, and it guesses your hand as random
-  draws, which are weaker than the cards you chose to keep.
+- It has never been measured against people, and a bot that learns from its own games can overfit to beating itself.
+- The judge only knows games of two. With three or more players the bot plays by its prices (which the lessons improved
+  there too) and only looks ahead late in the game, to the end of the generation.
+- Lookahead guesses your hand as random draws, which are weaker than the cards you chose to keep, and expects you to play
+  like the plain bot.
+- The judge has seen few games with expansions: 1 in 8, each with some of them on, and none with the fan expansions.
+  Looking ahead helps a lot there all the same (see above), but it could help more.
+- A choice that depends on cards just drawn, like which of four to keep, is made without looking ahead.
 - It still loses about 1 in 12 awards it pays for.
-- Venus, Prelude 2 and promo cards are valued by the general rules; there's no logic specific to them, and the
-  opening book has no entries for expansion corporations, preludes or cards. It does pay
-  with the resources they add (Dirigibles floaters, graphene, Kuiper Cooperative asteroids, Spire science). Games
-  with all five expansions run long (14 generations).
+- Venus, Prelude 2 and promo cards are valued by the general rules and the lessons; there's no logic specific to them, and
+  the opening book has no entries for expansion corporations, preludes or cards. It does pay with the resources they add
+  (Dirigibles floaters, graphene, Kuiper Cooperative asteroids, Spire science). Games with all five expansions run long
+  (14 generations).
 - Blue-card actions that raise a global parameter (Ironworks, Venus Magnetizer) aren't counted as steps when it
   plans to end the game or to keep it going.
 - Solo and 3+ player games work, but the game clock, the endings and the tuning are built for 2 players.
