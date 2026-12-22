@@ -30,8 +30,9 @@ type ModelledBoard = {readonly states: ReadonlyArray<SpaceState>, readonly space
  * A seat's view of its game, as `Server.getPlayerModel` builds it, for a bot that looks at it thousands of times.
  *
  * It holds the same values, less a few that only a screen needs: what is drawn on played cards, the names of map spaces,
- * and the markers some promo cards leave on them. The ones a bot seldom reads are worked out when they are read, and what hasn't changed since the last view
- * (the map, the game options) is shared with it. So read it before the game moves on, and don't change it.
+ * and the markers some promo cards leave on them. The ones a bot seldom reads are worked out when they are read, and
+ * what hasn't changed since the last view (the map, the game options) is shared with it. So read it before the game
+ * moves on, and don't change it.
  */
 export class BotView {
   private static readonly boards = new WeakMap<Board, ModelledBoard>();

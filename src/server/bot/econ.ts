@@ -63,7 +63,7 @@ export function tagLesson(tag: Tag, about: 'worth' | 'company'): string {
 }
 
 /* Generations left from which a lesson counts as `early` in full. */
-const LESSON_SPAN = 8;
+export const LESSON_SPAN = 8;
 
 /*
  * Every knob the bot's judgement depends on. The arena tunes these by playing bots against each other.

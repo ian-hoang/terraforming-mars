@@ -30,7 +30,7 @@ import {IPlayer} from '@/server/IPlayer';
 import {IProjectCard} from '@/server/cards/IProjectCard';
 import {newCard} from '@/server/createCard';
 import {cardInfo} from '@/server/bot/cards';
-import {DEFAULT_PARAMS, Econ, Lesson, Params} from '@/server/bot/econ';
+import {DEFAULT_PARAMS, Econ, Lesson, LESSON_SPAN, Params} from '@/server/bot/econ';
 import {Judge} from '@/server/bot/judge';
 import {Policy, SmartPolicy} from '@/server/bot/policy';
 import {Position} from '@/server/bot/position';
@@ -42,9 +42,6 @@ import {BotView} from '@/server/bot/view';
 import {Flags, newDeal} from './arena';
 import {isScript} from './params';
 import {setup} from './record';
-
-/* Generations left from which a lesson counts as early in full, as in econ.ts. */
-const LESSON_SPAN = 8;
 
 /* Share of the cards in the game asked about at each stop for `hold`, and of the turns stopped at for `play`. */
 const HOLD_SHARE = 0.35;

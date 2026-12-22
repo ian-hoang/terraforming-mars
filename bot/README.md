@@ -104,10 +104,10 @@ Rules of thumb only go so far, so the bot also learned from its own games. That 
 
 ### Lookahead
 
-At every choice (`search.ts`), from the opening to the last action, the bot plays its best options forward to the end
-of the next generation in many copies of the game, has the judge look at each result, and goes with the option that does
-best. That covers corporations and preludes, drafting, buying, every action, and details like where a tile goes. In
-the last two generations there's nothing left to judge: the copies are played to the final score.
+At every choice (`search.ts`), from the opening to the last action, the bot plays its best options forward in many
+copies of the game, through this generation and the next two. The judge looks at each copy after every generation, and
+the bot goes with the option that does best. That covers corporations and preludes, drafting, buying, every action, and
+details like where a tile goes. Near the end there's nothing left to judge: the copies are played to the final score.
 
 In those copies every hidden card is re-dealt at random: the deck order, the discard pile and your hand. The
 copies never see the real ones, so this is still a bot that only knows what its seat knows. All options are tried in the
@@ -118,33 +118,45 @@ choice by more than its second choices usually seem to (`contest.ts`).
 
 At the start of every generation the bot settles on a goal (`plans.ts`): race to end the game, build an engine, grow
 greeneries around its cities, collect science tags, hold you back, and so on. Each plan makes some things worth more to
-it. It plays two generations toward every one of them, has the judge compare where that leads, and sticks to its plan
-unless another looks clearly better. All generation long it then prices its options with the plan in mind.
+it. It plays a few generations toward every one of them, has the judge compare where that leads, and sticks to its plan
+unless another looks clearly better, which happens about three times a game. Choosing plans is worth about 3 points a
+game to a bot that does no other thinking. All generation long it then prices its options with the plan in mind.
 
 ## How strong is it
 
 All of this is bot against bot, on paired deals (every deal is played twice, once from each seat, so both bots
-get the same cards and the same luck). 2 players, Tharsis, Corporate Era + Prelude, draft on.
+get the same cards and the same luck). 2 players, Tharsis, Corporate Era + Prelude, draft on, unless it says otherwise.
 
-| Match | Win rate | 95% interval |
+| Match | Win rate | 95% interval | Average lead |
+| --- | --- | --- | --- |
+| The full bot vs the last version without a judge, lookahead on for both | 77% | 65 to 85 | 14 points |
+| The plain bot (no lookahead) vs that version's plain bot | 62% | 58 to 66 | 5 points |
+| The same with Venus, Colonies, Turmoil, Prelude 2 and promo cards | 68% | 63 to 73 | 15 points |
+| That last version vs the first one in `bot/baseline/` | 96% and up | | 38 points |
+
+The full bot thought through about 30 simulated futures per decision in these matches. Against you it gets as many as
+fit into its thinking time, several times that on most machines.
+
+Part of every game is luck. When both seats of a deal are played by the same bot, whoever gets the better cards often wins
+from either side, so no bot or person wins them all.
+
+For comparison with people: two copies of the plain bot finish a game in about 11 generations with 100 points each. The
+top-100 players on Board Game Arena average 10.3 generations and 95 points in 2-player games with Prelude. That says its
+pace is in the right place, not that it would beat them. None of this is a measurement against people. Games against you
+are the real test.
+
+What thinking further ahead is worth was measured directly. For 117 turns from its games, every option was played out to
+the real end of the game 24 times, and the judge's opinions were checked against that:
+
+| The judge looks after | A claimed point is really worth | Share of the truth it explains |
 | --- | --- | --- |
-| The bot before its prices were checked (below), no lookahead, vs the first version in `bot/baseline/` | 96% | 95 to 98 |
-| That same bot with lookahead vs without | 57% | 55 to 59 |
-| Today's bot vs that bot, both without lookahead | 60% | 59 to 62 |
+| this generation | 0.70 | 60% |
+| the next one | 0.95 | 75% |
+| the one after that | 0.92 | 76% |
 
-The first row holds up on the other setups too: 93 to 98% on Hellas and Elysium, without the draft, without
-Prelude, and with Venus, Colonies, Turmoil, Prelude 2 or all five expansions on. So does the second, by a little
-less: 55% with Turmoil (51 to 58) and 56% with all five expansions (51 to 60). The lookahead rows were measured
-with its full 24 simulations per decision, which the default thinking time allows on a machine that isn't busy.
+So the bot weighs all three views together, which works best with the handful of simulations it can afford.
 
-Two copies of today's bot finish a game in about 11 generations with 99 points each. For comparison, the
-top-100 players on Board Game Arena average 10.3 generations and 95 points in 2-player games with Prelude. So its
-points per generation are close to strong human pace (8.8 against 9.2), but it gets there with fewer cards (30
-played against 35).
-
-None of this is a measurement against people. Games against you are the real test.
-
-What moved the needle, each measured against the bot just before the change:
+Before the judge, these moved the needle, each measured against the bot just before the change:
 
 | Change | Win rate |
 | --- | --- |
@@ -186,10 +198,12 @@ in `econ.ts`: a card's action was priced as if every future use were worth what 
 per tag expected too many tags. The rest is the opening book (`book.ts`, behind `book` in `DEFAULT_PARAMS`): the
 bot moves its own estimate of an opening pick most of the way to the measured one.
 
-Together that is 60% against the bot before (59 to 62, 4,000 games). On other setups, 300 deals each: 57 to 66%
-on Hellas, Elysium, without the draft, without Prelude, and with Turmoil, Prelude 2 or the promo cards; 54% with
-Venus and 53% with Colonies (51 to 56). With all five expansions on at once it is level (51%, 49 to 53): those
-games run 14 generations, and the prices were measured in 11-generation ones.
+Together that was 60% against the bot before (59 to 62, 4,000 games).
+
+The judge has since taken over this job. It agrees with those coin-flip games: its opening book, made by `teach.ts` in a
+few minutes, matches theirs with a correlation of 0.96 for corporations and for preludes. On cards in hand it disagreed
+with the bot's own prices a lot. On average they were right to half an M€, but for telling one card from another the
+bot's prices did no better than giving every card the same one. That is what the lessons fixed.
 
 What the same measurements ruled out:
 
@@ -203,9 +217,14 @@ What the same measurements ruled out:
 | Count plant production as fading slower than income (`plantPatience`) | no better than full-price plants alone |
 | Use the opening book for later buys and draft picks too | no better than the opening alone |
 
-The scripts that made these measurements are not in the repo. The opening book's numbers go with how the bot
-plays today, so measure again if its play changes a lot: random openings, then a least-squares fit of the final
-lead on what each side took.
+And these, tried on the way to the judge:
+
+| Idea | Result |
+| --- | --- |
+| Pay for idle M€ by pricing it lower the more there is | 0 to 2 points worse at every setting |
+| Nudge 1,100 prices at random in 13,000 games and follow what won | 1 to 8 points worse: with everything shaken up at once, other prices are best |
+| For the judge: bigger networks, longer training, a second pass on smoothed results | no better, or worse |
+| Score positions by the chance to win instead of the lead | the same |
 
 ## Making it stronger
 
@@ -279,17 +298,19 @@ The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, create
 
 ## Known weaknesses
 
-- It has never been measured against people, and self-play tuning can overfit to beating itself.
-- It gets fewer cards than strong humans do: about 35 a game (26 bought, 9 drawn for free) against 49 for the
-  top-100 players, who keep 8 opening cards to its 4 and draw twice as many. Buying more of the cards it is offered
-  doesn't help it (see "Checking its prices"), so the gap is in which cards it can make pay.
-- Lookahead only runs late in the game and only to the end of the generation, and it guesses your hand as random
-  draws, which are weaker than the cards you chose to keep.
+- It has never been measured against people, and a bot that learns from its own games can overfit to beating itself.
+- The judge only knows games of two. With three or more players the bot plays by its prices (which the lessons improved
+  there too) and only looks ahead late in the game, to the end of the generation.
+- Lookahead guesses your hand as random draws, which are weaker than the cards you chose to keep, and expects you to play
+  like the plain bot.
+- The judge has seen few games with expansions: 1 in 8, each with some of them on. Expect weaker judgement there, and none
+  of the fan expansions.
+- A choice that depends on cards just drawn, like which of four to keep, is made without looking ahead.
 - It still loses about 1 in 12 awards it pays for.
-- Venus, Prelude 2 and promo cards are valued by the general rules; there's no logic specific to them, and the
-  opening book has no entries for expansion corporations, preludes or cards. It does pay
-  with the resources they add (Dirigibles floaters, graphene, Kuiper Cooperative asteroids, Spire science). Games
-  with all five expansions run long (14 generations).
+- Venus, Prelude 2 and promo cards are valued by the general rules and the lessons; there's no logic specific to them, and
+  the opening book has no entries for expansion corporations, preludes or cards. It does pay with the resources they add
+  (Dirigibles floaters, graphene, Kuiper Cooperative asteroids, Spire science). Games with all five expansions run long
+  (14 generations).
 - Blue-card actions that raise a global parameter (Ironworks, Venus Magnetizer) aren't counted as steps when it
   plans to end the game or to keep it going.
 - Solo and 3+ player games work, but the game clock, the endings and the tuning are built for 2 players.
