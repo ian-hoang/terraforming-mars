@@ -48,6 +48,29 @@ export class Answers {
     return words.map((word, i) => (word !== undefined && words.indexOf(word) === words.lastIndexOf(word) ? word : String(i + 1)));
   }
 
+  /*
+   * Takes apart what a player sent: answers with ; between them, and after a # a note that goes on to the end of the line.
+   *
+   * `missed` is what looks like more answers inside a note.
+   */
+  public static split(text: string): {answers: ReadonlyArray<string>, note: string, missed: ReadonlyArray<string>} {
+    const answers: Array<string> = [];
+    const notes: Array<string> = [];
+    const missed: Array<string> = [];
+    for (const line of text.split('\n')) {
+      const [typed, ...rest] = line.split('#');
+      const note = rest.join('#').trim();
+      answers.push(...typed.split(';'));
+      notes.push(note);
+      missed.push(...note.split(';').slice(1).map((part) => part.trim()).filter((part) => WORDS.some(({word}) => word === part.split(' ')[0])));
+    }
+    return {
+      answers: answers.map((answer) => answer.trim()).filter((answer) => answer !== ''),
+      note: notes.filter((note) => note !== '').join(' '),
+      missed,
+    };
+  }
+
   /* What the player calls the owner of `color`. */
   public who(color: ColorWithNeutral): string {
     if (color === this.view.color) {
@@ -180,7 +203,7 @@ export class Answers {
   }
 
   private readOption(typed: string, input: OrOptionsModel): InputResponse {
-    const [first = '', ...rest] = typed.split(/\s+/);
+    const [first = '', ...rest] = typed.replace(/^(\d+)[:.)]/, '$1 ').split(/\s+/);
     const labels = Answers.labels(input);
     let index = labels.indexOf(first.toLowerCase());
     if (index < 0 && /^\d+$/.test(first)) {
@@ -213,7 +236,11 @@ export class Answers {
 
   private readPlay(typed: string, input: SelectProjectCardToPlayModel): InputResponse {
     const [name, pay] = typed.split(/\bpay\b/i);
-    const card = this.find(name, input.cards.filter((c) => c.isDisabled !== true), (c) => printedName(c.name));
+    const open = input.cards.filter((c) => c.isDisabled !== true);
+    if (open.length === 0) {
+      throw new AnswerError(`There is nothing you can choose for "${titleText(input.title)}" right now`);
+    }
+    const card = this.find(name, open, (c) => printedName(c.name));
     return {type: 'projectCard', card: card.name, payment: this.readPayment(pay ?? '', card.calculatedCost ?? 0, payWithFor(card, input))};
   }
 

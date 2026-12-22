@@ -132,6 +132,7 @@ describe('Guest', () => {
     expect(answers.read('pass', input)).deep.eq(option(0));
     expect(answers.read('END', input)).deep.eq(option(1));
     expect(answers.read('3', input)).deep.eq(option(2));
+    expect(answers.read('3:', input)).deep.eq(option(2));
     expect(answers.read('remove 3 plants from bot', input)).deep.eq(option(2));
   });
 
@@ -154,6 +155,13 @@ describe('Guest', () => {
       }
     });
   }
+
+  it('takes apart answers and notes', () => {
+    expect(Answers.split('play Mine; end # cheap steel; bot has none')).deep.eq({answers: ['play Mine', 'end'], note: 'cheap steel; bot has none', missed: []});
+    expect(Answers.split('40 # blocks the bot; play Fish')).deep.eq({answers: ['40'], note: 'blocks the bot; play Fish', missed: ['play Fish']});
+    expect(Answers.split('40 # blocks the bot\nplay Fish')).deep.eq({answers: ['40', 'play Fish'], note: 'blocks the bot', missed: []});
+    expect(Answers.split('')).deep.eq({answers: [], note: '', missed: []});
+  });
 
   it('calls the players You and Bot', () => {
     const answers = new Answers(Server.getPlayerModel(player));

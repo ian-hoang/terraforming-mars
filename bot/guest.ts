@@ -37,7 +37,8 @@ const RULES = `You are playing Terraforming Mars against one bot. Most victory p
 THE GAME
 - It ends after the generation in which temperature is +8°C, oxygen is 14% and all 9 oceans are placed.
 - Generation 1 opens with choosing a corporation, 2 preludes and any of 10 cards for 3 M€ each. Later ones start with a
-  draft: keep 1 of 4 cards and pass on the rest until everyone has 4, then buy any of yours for 3 M€ each.
+  draft: keep 1 of 4 cards and pass on the rest, three times over, and the last card comes to you by itself. Then buy any
+  of your four for 3 M€ each.
 - Then you take turns of 1 or 2 actions until both have passed. Who has passed is out until the next generation.
 - Then everyone's energy turns into heat, and they gain M€ equal to TR plus M€ production, and their other production.
   Who goes first alternates.
@@ -46,21 +47,29 @@ THE GAME
   production.
 - 8 plants make a greenery (raises oxygen), 8 heat a temperature step. Steel (2 M€ each) pays for building cards,
   titanium (3 M€ each) for space cards.
+- Standard projects need no card: Power Plant is +1 energy production, Asteroid a temperature step, Aquifer an ocean,
+  Greenery a greenery, and City a city and +1 M€ production.
 - A tile next to oceans gains 2 M€ for each. A greenery has to go next to one of your own tiles if it can. A city can't
   go next to another city. Spaces kept for oceans only take oceans, unless a card says so.
 - A card's requirements have to be met when you play it. "Any player" on a card means you pick who: usually the bot.
-- Final VP: your TR; 5 for each milestone you claimed; 5 for each funded award you are first in, whoever funded it (no
-  second place in a game of two); 1 per greenery; for each city, 1 per greenery next to it, whoever's; and VP on cards.
+- Final VP: your TR; 5 for each milestone you claimed; 5 for each funded award you are first in, whoever funded it (a tie
+  pays both of you, and second place pays nothing); 1 per greenery; for each city, 1 per greenery next to it, whoever's; and
+  VP on cards.
 - After the last generation you can still turn plants into greeneries. Everything else left over is worth nothing.
 
 HOW TO PLAY
 - Everything you send is a line of text. The reply is what happened since, and your next decision.
 - Answer in the form the decision shows, e.g. "play Asteroid", "project Aquifer", "fund Banker", "35" for a space,
   "Mine, Trees" for cards, "EcoLine | Donation, Supplier | Trees, Bushes" where it asks for several answers at once.
-- Cards are paid for automatically, titanium and steel first. To pay otherwise: "play Asteroid pay 14 mc".
+- Cards are paid for automatically, titanium and steel first. To pay otherwise, name all of it: "play Comet pay 15 mc 2
+  titanium".
 - Send several answers at once with ; between them, e.g. "play Mine; play Trees" or "greenery 35; end". If the bot moves
-  in between or one of them doesn't work, the rest is dropped and you are told.
-- Everything after a # is a note to yourself. It goes into the record of the game, and the bot never sees it.
+  in between or one of them doesn't work, the rest is dropped and you are told. Where there is only one thing you could
+  answer, it is done for you and the game goes on to the next question.
+- The rest of a line after a # is a note to yourself, even past a ;. It goes into the record of the game, and the bot never
+  sees it.
+- "VP so far" counts the awards you lead now, so it can drop. The bot's isn't shown, as in any game. What it says for Miner
+  and Thermalist is what you will have after the next production.
 - To look things up, at any time and for free: state, map, card <name>, help. An empty line repeats the decision.`;
 
 /* One answer given at a table. */
@@ -115,8 +124,7 @@ export class Table {
 
   /* Takes what the guest typed, and returns what to tell them. */
   public hear(text: string): string {
-    const [typed, ...notes] = text.split('#');
-    const answers = typed.split(/[;\n]/).map((answer) => answer.trim()).filter((answer) => answer !== '');
+    const {answers, note, missed} = Answers.split(text);
     if (answers.length === 1) {
       const found = this.lookUp(answers[0]);
       if (found !== undefined) {
@@ -128,7 +136,7 @@ export class Table {
       const botMoves = this.moves('bot');
       const dropped = i + 1 < answers.length ? ` Not played: ${answers.slice(i + 1).join('; ')}.` : '';
       try {
-        this.answer(answers[i], notes.join('#').trim());
+        this.answer(answers[i], note);
       } catch (e) {
         this.mistakes++;
         told.push(`!! "${answers[i]}" didn't work: ${e instanceof Error ? e.message : String(e)}.${dropped}`);
@@ -138,6 +146,9 @@ export class Table {
         told.push(`!! The bot has moved.${dropped}`);
         break;
       }
+    }
+    if (missed.length > 0) {
+      told.push(`!! Not played, since it came after the #: ${missed.join('; ')}.`);
     }
     const decision = this.over ? this.narrator.result() : this.narrator.prompt(answers.length === 0);
     return [this.narrator.news(), ...told, decision].filter((part) => part !== '').join('\n');

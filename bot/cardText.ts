@@ -8,7 +8,7 @@
  */
 import {execFileSync} from 'child_process';
 import {CardType} from '@/common/cards/CardType';
-import {isICardRenderItem, ItemType} from '@/common/cards/render/Types';
+import {ICardRenderItem, isICardRenderItem, ItemType} from '@/common/cards/render/Types';
 import {ALL_MODULE_MANIFESTS} from '@/server/cards/AllManifests';
 import {ICard} from '@/server/cards/ICard';
 import {CardManifest} from '@/server/cards/ModuleManifest';
@@ -17,6 +17,9 @@ import {isScript} from './params';
 
 /* Shorter pieces of text on a card are ornaments, like the asterisk on a tile. */
 const SHORTEST_RULE = 8;
+
+/* Text that goes on in icons, like "Opponents may not remove your". */
+const BREAKS_OFF = /\b(your|the|any|an?|of|to|with)$/i;
 
 /* The printed text of cards, by name. */
 export class CardText {
@@ -67,18 +70,31 @@ export class CardText {
     return `${card.name} (${about.join('; ')}): ${rules.map((rule) => (/[.!)]$/.test(rule) ? rule : `${rule}.`)).join(' ')}`;
   }
 
-  /* The pieces of text in a card's artwork, in reading order. */
-  private static rules(item: ItemType): Array<string> {
-    if (item === undefined) {
+  /* The pieces of text in a card's artwork, in reading order. One that breaks off is completed with the icons after it. */
+  private static rules(artwork: ItemType): Array<string> {
+    const rules: Array<string> = [];
+    let open = false;
+    for (const item of CardText.items(artwork)) {
+      const text = typeof item === 'string' ? item : item.text;
+      if (text !== undefined) {
+        rules.push(text);
+        open = BREAKS_OFF.test(text.trim());
+      } else if (open && typeof item !== 'string') {
+        rules[rules.length - 1] += ` ${(item.resource ?? item.tag ?? item.type).toLowerCase()}`;
+      }
+    }
+    return rules;
+  }
+
+  /* The texts and icons in a card's artwork, in reading order. */
+  private static items(artwork: ItemType): Array<string | ICardRenderItem> {
+    if (artwork === undefined) {
       return [];
     }
-    if (typeof item === 'string') {
-      return [item];
+    if (typeof artwork === 'string' || isICardRenderItem(artwork)) {
+      return [artwork];
     }
-    if (isICardRenderItem(item)) {
-      return item.text === undefined ? [] : [item.text];
-    }
-    return 'rows' in item ? (item.rows as Array<Array<ItemType>>).flat().flatMap((i) => CardText.rules(i)) : [];
+    return 'rows' in artwork ? (artwork.rows as Array<Array<ItemType>>).flat().flatMap((item) => CardText.items(item)) : [];
   }
 }
 

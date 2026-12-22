@@ -15,6 +15,7 @@ import {PlayerViewModel, PublicPlayerModel} from '@/common/models/PlayerModel';
 import {SpaceModel} from '@/common/models/SpaceModel';
 import {SpaceId} from '@/common/Types';
 import {tileTypeToString} from '@/common/TileType';
+import {partition} from '@/common/utils/utils';
 import {IPlayer} from '@/server/IPlayer';
 import {Server} from '@/server/models/ServerModel';
 import {BoardView} from '@/server/bot/board';
@@ -323,8 +324,9 @@ export class Narrator {
       const special = payment === undefined || payment.megacredits === (card.calculatedCost ?? 0) ? '' : ` (pays ${Answers.listed(payment)})`;
       return `${this.card(card)}${special}`;
     });
-    const rest = input.cards.filter((card) => card.isDisabled === true).map((card) => this.card(card));
-    return `<name>: ${offered.join(', ')}${rest.length === 0 ? '' : `. Not now: ${rest.join(', ')}`}`;
+    const [possible, dear] = partition(input.cards.filter((card) => card.isDisabled === true), (card) => answers.automatic(card, input) !== undefined);
+    const rest = (why: string, cards: ReadonlyArray<CardModel>) => (cards.length === 0 ? '' : `. ${why}: ${cards.map((card) => this.card(card)).join(', ')}`);
+    return `<name>: ${offered.join(', ')}${rest('Too expensive now', dear)}${rest('Not allowed now', possible)}`;
   }
 
   /* A card by name, with its cost to the seat, the resources on it, and any warning. */
@@ -391,7 +393,7 @@ export class Narrator {
   /* A message of the game as the seat reads it, with names and words in place of colors and icons. */
   private static text(message: string | Message | undefined, answers: Answers): string {
     const text = message === undefined || typeof message === 'string' ? message ?? '' : Log.applyData(message, (datum) => Narrator.datum(datum, answers));
-    return text.replace(/:p:([\w-]+):/g, ' $1 production').replace(/:c?r:([\w-]+):/g, ' $1');
+    return text.replace(/:i:tr:/g, ' TR').replace(/:p:([\w-]+):/g, ' $1 production').replace(/:c?r:([\w-]+):/g, ' $1');
   }
 
   /* One of the names and numbers in a message, as text. */
