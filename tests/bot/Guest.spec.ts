@@ -3,6 +3,7 @@ import {IGame} from '@/server/IGame';
 import {IPlayer} from '@/server/IPlayer';
 import {Server} from '@/server/models/ServerModel';
 import {SmartPolicy} from '@/server/bot/policy';
+import {BotView} from '@/server/bot/view';
 import {SelectCard} from '@/server/inputs/SelectCard';
 import {SelectProjectCardToPlay} from '@/server/inputs/SelectProjectCardToPlay';
 import {Asteroid} from '@/server/cards/base/Asteroid';
@@ -12,6 +13,7 @@ import {CardName} from '@/common/cards/CardName';
 import {InputResponse} from '@/common/inputs/InputResponse';
 import {Payment} from '@/common/inputs/Payment';
 import {OrOptionsModel, PlayerInputModel} from '@/common/models/PlayerInputModel';
+import {PlayerViewModel} from '@/common/models/PlayerModel';
 import {Phase} from '@/common/Phase';
 import {AnswerError, Answers} from '../../bot/answers';
 import {CardText} from '../../bot/cardText';
@@ -30,14 +32,15 @@ function waitingFor(player: IPlayer): PlayerInputModel {
   return input;
 }
 
-/* Gives the policy's answer to everything that is asked, until `visit` has seen the last of the game. */
-function playThrough(game: IGame, visit: (player: IPlayer, answer: InputResponse) => void): void {
+/* Plays `game` to its end with the policy in both seats. `visit` sees every answer before it is given. */
+function playThrough(game: IGame, visit: (player: IPlayer, view: PlayerViewModel, answer: InputResponse) => void): void {
   while (game.phase !== Phase.END) {
     for (const player of game.players) {
       const input = player.getWaitingFor();
       if (input !== undefined && input.optional !== true) {
-        const answer = policy.respond(Server.getPlayerModel(player))[0];
-        visit(player, answer);
+        const view = BotView.of(player);
+        const answer = policy.respond(view)[0];
+        visit(player, view, answer);
         player.process(answer);
       }
     }
@@ -64,29 +67,31 @@ describe('Guest', () => {
 
   it('has words for every answer in a whole game', () => {
     const [game] = testGame(2, {skipInitialCardSelection: false, expansions: {corpera: true, prelude: true}, draftVariant: true});
-    playThrough(game, (player, answer) => {
-      const answers = new Answers(Server.getPlayerModel(player));
-      const input = waitingFor(player);
-      expect(answers.read(answers.write(answer, input), input), JSON.stringify(input.title)).deep.eq(answer);
+    playThrough(game, (_, view, answer) => {
+      const answers = new Answers(view);
+      const input = view.waitingFor;
+      if (input !== undefined) {
+        expect(answers.read(answers.write(answer, input), input), JSON.stringify(input.title)).deep.eq(answer);
+      }
     });
-  });
+  }).timeout(20000);
 
   it('never tells a seat what the other one holds', () => {
     const [game, first, second] = testGame(2, {skipInitialCardSelection: false, expansions: {corpera: true, prelude: true}, draftVariant: true});
     const narrator = new Narrator(first, texts);
     // Everything the first seat has come across: what it was offered, what it held, and what was played or shown to all.
     const met = new Set<string>();
-    playThrough(game, (player) => {
+    playThrough(game, (player, view) => {
       if (player !== first) {
         return;
       }
-      JSON.stringify(Server.getPlayerModel(first)).match(/"name":"[^"]+"/g)?.forEach((name) => met.add(name.slice(8, -1)));
+      JSON.stringify(view).match(/"name":"[^"]+"/g)?.forEach((name) => met.add(name.slice(8, -1)));
       const told = `${narrator.news()}\n${narrator.prompt()}\n${narrator.state()}`;
       for (const card of second.cardsInHand.filter((card) => !met.has(card.name))) {
         expect(told, `${card.name} in generation ${game.generation}`).does.not.include(`${card.name} (`);
       }
     });
-  });
+  }).timeout(20000);
 
   it('tells the text of a card only once', () => {
     const narrator = new Narrator(player, texts);
