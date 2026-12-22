@@ -130,7 +130,7 @@ get the same cards and the same luck). 2 players, Tharsis, Corporate Era + Prelu
 
 | Match | Win rate | 95% interval | Average lead |
 | --- | --- | --- | --- |
-| The full bot vs the last version without a judge, lookahead on for both | 77% | 65 to 85 | 14 points |
+| The full bot vs the last version without a judge, lookahead on for both | 81% | 70 to 89 | 16 points |
 | The plain bot (no lookahead) vs that version's plain bot | 62% | 58 to 66 | 5 points |
 | The same with Venus, Colonies, Turmoil, Prelude 2 and promo cards | 68% | 63 to 73 | 15 points |
 | That last version vs the first one in `bot/baseline/` | 96% and up | | 38 points |
@@ -138,8 +138,9 @@ get the same cards and the same luck). 2 players, Tharsis, Corporate Era + Prelu
 The full bot thought through about 30 simulated futures per decision in these matches. Against you it gets as many as
 fit into its thinking time, several times that on most machines.
 
-Part of every game is luck. When both seats of a deal are played by the same bot, whoever gets the better cards often wins
-from either side, so no bot or person wins them all.
+Part of every game is luck. In the first match the full bot won 20 of the 32 deals from both seats and none was lost from
+both. But in the other 12 the same seat won no matter which bot sat in it: the cards decided. So no bot or person wins
+them all.
 
 For comparison with people: two copies of the plain bot finish a game in about 11 generations with 100 points each. The
 top-100 players on Board Game Arena average 10.3 generations and 95 points in 2-player games with Prelude. That says its
@@ -226,6 +227,7 @@ And these, tried on the way to the judge:
 | Nudge 1,100 prices at random in 13,000 games and follow what won | 1 to 8 points worse: with everything shaken up at once, other prices are best |
 | For the judge: bigger networks, longer training, a second pass on smoothed results | no better, or worse |
 | Score positions by the chance to win instead of the lead | the same |
+| Sort the options with short simulations first, then think longer about the best few | only better with under a second to think |
 
 ## Making it stronger
 
@@ -252,11 +254,14 @@ npx tsx bot/arena.ts --games 300 --a default --a-lessons local/taught/lessons.js
 
 If the new lessons win, copy them and the new opening book from `local/taught` to `src/server/bot/`.
 
-More games make a better judge, and a better judge makes a better bot in every way. Two things to know:
+More games make a better judge, and a better judge makes a better bot in every way. Three things to know:
 
 - The judge only understands positions described the way its training data was, so anything that changes
   `position.ts` means recording again from scratch. The prices it was trained with are saved with it, so those are free to
   change.
+- The bot has to know how much luck there is in a simulation, or it falls for flukes. That is `priors` in `search.ts`,
+  and it depends on how far ahead the bot looks: after `looks` changed from one generation to three, the old numbers had
+  it change its mind on two out of three purchases, for nothing. Measure them again when you change `looks`.
 - Bundling the scripts with esbuild first makes them about a third faster.
 
 `--games` counts deals, and each deal is two games. The arena prints the win rate with a 95% interval, both over
