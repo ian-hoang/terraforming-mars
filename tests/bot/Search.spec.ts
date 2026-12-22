@@ -1,6 +1,7 @@
 import {expect} from 'chai';
 import {IGame} from '@/server/IGame';
 import {IPlayer} from '@/server/IPlayer';
+import {Player} from '@/server/Player';
 import {IDatabase} from '@/server/database/IDatabase';
 import {IGameLoader} from '@/server/database/IGameLoader';
 import {Server} from '@/server/models/ServerModel';
@@ -198,6 +199,23 @@ describe('Search', () => {
     const other = game.players.find((p) => p !== bot);
     expect(other !== undefined && lookahead.applies(game, other)).is.false;
     expect(new Lookahead(policy, {maxStepsLeft: -1, minGeneration: 99}).applies(game, bot)).is.false;
+  });
+
+  it('claims a milestone it has completed without looking ahead', () => {
+    const {game, bot} = lateGame();
+    game.claimedMilestones.length = 0;
+    bot.megaCredits = 30;
+    bot.setTerraformRating(35);
+    bot.setWaitingFor(cast(bot, Player).getActions());
+    const options = cast(bot.getWaitingFor(), OrOptions).options;
+    const claimIndex = options.findIndex((o) => o.title === 'Claim a milestone');
+    expect(claimIndex).greaterThan(-1);
+
+    const lookahead = new Lookahead(policy, OPTIONS);
+    expect(lookahead.applies(game, bot)).is.false;
+    const first = lookahead.rank(game, bot, answersFor(bot))[0];
+    expect(first.type === 'or' && first.index).eq(claimIndex);
+    expect(lookahead.stats.simulations).eq(0);
   });
 
   it('compares the policy\'s first answers and passing', () => {

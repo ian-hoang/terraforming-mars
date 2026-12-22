@@ -291,10 +291,24 @@ export class Lookahead {
     if (choice === 'detail') {
       return this.judges(game) && this.moves.get(game.id)?.player === player.id;
     }
+    if (Lookahead.canClaimMilestone(player)) {
+      return false;
+    }
     if (this.judges(game)) {
       return true;
     }
     return choice === 'turn' && (Lookahead.stepsLeft(game) <= this.options.maxStepsLeft || game.generation >= this.options.minGeneration);
+  }
+
+  /*
+   * Whether `player` may claim a milestone as its next move.
+   *
+   * Search stays out of that choice and leaves the policy's order, which claims first. The opponents search imagines
+   * hardly ever take a milestone, so to it waiting looks free, and real opponents take the milestone meanwhile.
+   */
+  private static canClaimMilestone(player: IPlayer): boolean {
+    const input = player.getWaitingFor();
+    return input instanceof OrOptions && input.options.some((o) => mentions(titleText(o.title), 'claim a milestone'));
   }
 
   /* True when the judge has a say in this game. It only knows games of two. */

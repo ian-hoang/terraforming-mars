@@ -375,8 +375,9 @@ The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, create
 
 - It has never been measured against people, and a bot that learns from its own games overfits to beating itself: AI
   agents beat it (see above).
-- Lookahead talks it out of claiming milestones it has completed. Matches between bots don't show that, since neither side
-  takes the other's.
+- It used to put off milestones it had completed, because lookahead talked it out of claiming them. Now lookahead stays
+  out of that choice and the bot claims at once. That is not measured yet: matches between bots can't show it, since
+  neither side takes the other's, so it needs another round against AI agents.
 - The judge only knows games of two. With three or more players the bot plays by its prices (which the lessons improved
   there too) and only looks ahead late in the game, to the end of the generation.
 - Lookahead guesses your hand as random draws, which are weaker than the cards you chose to keep, and expects you to play
