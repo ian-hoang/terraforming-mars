@@ -252,30 +252,33 @@ export type DealResult = {
   games: [SeatedGame, SeatedGame];
 };
 
+/* What `result` comes to for A, who sat first if `aFirst`. */
+export function seatedGame(result: GameResult, seed: number, aFirst: boolean): SeatedGame {
+  const [a0, b0] = aFirst ? [0, 1] : [1, 0];
+  const vpA = result.scores[a0];
+  const vpB = result.scores[b0];
+  const mcA = result.megacredits[a0];
+  const mcB = result.megacredits[b0];
+  return {
+    seed,
+    aFirst,
+    outcome: vpA !== vpB ? (vpA > vpB ? 'A' : 'B') : mcA !== mcB ? (mcA > mcB ? 'A' : 'B') : 'tie',
+    vpA,
+    vpB,
+    decidedOnMegacredits: vpA === vpB && mcA !== mcB,
+    generations: result.generations,
+    fallbacks: result.fallbacks,
+  };
+}
+
 function playSeated(a: PolicySpec, b: PolicySpec, seed: number, aFirst: boolean, options: Partial<GameOptions>): SeatedGame {
   // Each side keeps its own random stream whichever seat it takes.
   const state = dealState(seed);
   const policyA = makePolicy(a, 'A', mix32(state ^ 0x5bd1e995));
   const policyB = makePolicy(b, 'B', mix32(state ^ 0x1b873593));
   try {
-    const r = playGame(aFirst ? [policyA, policyB] : [policyB, policyA], seed, options);
-    const [a0, b0] = aFirst ? [0, 1] : [1, 0];
-    const vpA = r.scores[a0];
-    const vpB = r.scores[b0];
-    const mcA = r.megacredits[a0];
-    const mcB = r.megacredits[b0];
-    const outcome: Outcome = vpA !== vpB ? (vpA > vpB ? 'A' : 'B') : mcA !== mcB ? (mcA > mcB ? 'A' : 'B') : 'tie';
-    return {
-      seed,
-      aFirst,
-      outcome,
-      vpA,
-      vpB,
-      decidedOnMegacredits: vpA === vpB && mcA !== mcB,
-      generations: r.generations,
-      fallbacks: r.fallbacks,
-      search: policyA instanceof SearchPolicy ? policyA.lookahead.stats : undefined,
-    };
+    const result = playGame(aFirst ? [policyA, policyB] : [policyB, policyA], seed, options);
+    return {...seatedGame(result, seed, aFirst), search: policyA instanceof SearchPolicy ? policyA.lookahead.stats : undefined};
   } catch (e) {
     return {seed, aFirst, error: e instanceof Error ? e.message : String(e)};
   }

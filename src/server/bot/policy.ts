@@ -33,7 +33,7 @@ import {MilestoneName} from '@/common/ma/MilestoneName';
 import {CardType} from '@/common/cards/CardType';
 import {CardResource} from '@/common/CardResource';
 import {asArray} from '@/common/utils/utils';
-import {buildPayment, PayWith} from './payment';
+import {buildPayment, PayWith, payWithFor} from './payment';
 import {Picks} from './picks';
 import {PartyName} from '@/common/turmoil/PartyName';
 import {Phase} from '@/common/Phase';
@@ -932,24 +932,6 @@ class Decider {
 
   // ---------- Playing cards ----------
 
-  private payWithFor(c: CardModel, input: SelectProjectCardToPlayModel): PayWith {
-    const info = cardInfo(c.name);
-    const tags = info?.tags ?? [];
-    const sp = c.standardProjectCanPayWith;
-    return {
-      steel: tags.includes(Tag.BUILDING) || sp?.steel === true,
-      titanium: tags.includes(Tag.SPACE) || sp?.titanium === true,
-      heat: input.paymentOptions.heat === true,
-      // The server refuses to spend the last microbe on Soil Enrichment or the last floater on Stratospheric Birds.
-      microbes: tags.includes(Tag.PLANT) && c.name !== CardName.SOIL_ENRICHMENT ? input.microbes : 0,
-      floaters: tags.includes(Tag.VENUS) && c.name !== CardName.STRATOSPHERIC_BIRDS ? input.floaters : 0,
-      graphene: tags.includes(Tag.SPACE) || tags.includes(Tag.CITY) ? input.graphene : 0,
-      kuiperAsteroids: sp?.kuiperAsteroids === true ? input.kuiperAsteroids : 0,
-      // Only standard projects carry `sp`, and Spire's science pays for any of them.
-      spireScience: sp !== undefined ? input.spireScience : 0,
-    };
-  }
-
   private payment(amount: number, payWith: PayWith): Payment {
     return buildPayment(amount, payWith, this.econ.me) ?? {...Payment.EMPTY, megacredits: Math.min(amount, this.econ.me.megacredits)};
   }
@@ -1018,7 +1000,7 @@ class Decider {
       const cost = c.calculatedCost ?? 0;
       // The Reds' tax is charged after the price, in M€, so the payment leaves it in hand. A prompt outside the menu
       // has to be answered, so there a payment without that margin is better than none.
-      const payWith = this.payWithFor(c, input);
+      const payWith = payWithFor(c, input);
       const payment = buildPayment(cost, payWith, econ.me, this.redsTax(unpaid.tr ?? 0, raise)) ??
         (inMenu ? undefined : buildPayment(cost, payWith, econ.me));
       if (payment === undefined) {

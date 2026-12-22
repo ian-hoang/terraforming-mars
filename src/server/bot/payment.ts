@@ -1,6 +1,11 @@
+import {CardName} from '@/common/cards/CardName';
+import {Tag} from '@/common/cards/Tag';
 import {DEFAULT_PAYMENT_VALUES, Payment} from '@/common/inputs/Payment';
+import {CardModel} from '@/common/models/CardModel';
+import {SelectProjectCardToPlayModel} from '@/common/models/PlayerInputModel';
 import {PublicPlayerModel} from '@/common/models/PlayerModel';
 import {FLOATERS_VALUE, GRAPHENE_VALUE, MICROBES_VALUE} from '@/common/constants';
+import {cardInfo} from './cards';
 
 export type PayWith = {
   steel?: boolean;
@@ -20,6 +25,24 @@ export type PayWith = {
 
 /* What a player can pay with. */
 export type Purse = Pick<PublicPlayerModel, 'megacredits' | 'heat' | 'steel' | 'titanium' | 'steelValue' | 'titaniumValue'>;
+
+/* What the game lets a player pay with for `c`, one of the cards or standard projects on offer in `input`. */
+export function payWithFor(c: CardModel, input: SelectProjectCardToPlayModel): PayWith {
+  const tags = cardInfo(c.name)?.tags ?? [];
+  const sp = c.standardProjectCanPayWith;
+  return {
+    steel: tags.includes(Tag.BUILDING) || sp?.steel === true,
+    titanium: tags.includes(Tag.SPACE) || sp?.titanium === true,
+    heat: input.paymentOptions.heat === true,
+    // The server refuses to spend the last microbe on Soil Enrichment or the last floater on Stratospheric Birds.
+    microbes: tags.includes(Tag.PLANT) && c.name !== CardName.SOIL_ENRICHMENT ? input.microbes : 0,
+    floaters: tags.includes(Tag.VENUS) && c.name !== CardName.STRATOSPHERIC_BIRDS ? input.floaters : 0,
+    graphene: tags.includes(Tag.SPACE) || tags.includes(Tag.CITY) ? input.graphene : 0,
+    kuiperAsteroids: sp?.kuiperAsteroids === true ? input.kuiperAsteroids : 0,
+    // Only standard projects carry `sp`, and Spire's science pays for any of them.
+    spireScience: sp !== undefined ? input.spireScience : 0,
+  };
+}
 
 /*
  * Builds a payment covering `cost`, spending the specialised resources first (card resources, steel, titanium),
