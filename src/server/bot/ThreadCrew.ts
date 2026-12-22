@@ -17,7 +17,11 @@ const MOST_THREADS = 8;
 /* Memory to have for each thread, in bytes. One takes 100 to 150 MB. */
 const THREAD_MEMORY = 256 * 1024 * 1024;
 
-type Pending = {readonly resolve: (results: WorldResults | Incomparable) => void, readonly reject: (error: Error) => void};
+type Pending = {
+  readonly worker: Worker;
+  readonly resolve: (results: WorldResults | Incomparable) => void;
+  readonly reject: (error: Error) => void;
+};
 
 /*
  * Worker threads that play simulated worlds, so the bot thinks on several cores and the server stays responsive.
@@ -50,11 +54,18 @@ export class ThreadCrew implements Crew {
     this.workers ??= Array.from({length: this.threads}, () => this.hire());
     const id = this.jobs++;
     const job: CrewJob = {id, problem, world, live};
-    const worker = this.workers[id % this.workers.length];
+    const worker = this.idlest(this.workers);
     return new Promise((resolve, reject) => {
-      this.pending.set(id, {resolve, reject});
+      this.pending.set(id, {worker, resolve, reject});
       worker.postMessage(job);
     });
+  }
+
+  /* The one of `workers` with the fewest jobs waiting. */
+  private idlest(workers: ReadonlyArray<Worker>): Worker {
+    const load = new Map<Worker, number>();
+    this.pending.forEach(({worker}) => load.set(worker, (load.get(worker) ?? 0) + 1));
+    return workers.reduce((a, b) => (load.get(b) ?? 0) < (load.get(a) ?? 0) ? b : a);
   }
 
   /* Stops the threads. Jobs under way fail. */

@@ -50,13 +50,13 @@ export type SearchOptions = {
   /* ...or from this generation on. */
   minGeneration: number;
   /*
-   * How far each simulation plays: -1 to the end of the game, otherwise until `horizon` generations after the
-   * current one are over. A game cut short is scored by the judge; without one, on its VP plus what each player could
-   * still gain in a last generation, as the end-game model sees it from that player's seat.
+   * How much the judge's view counts at the end of each generation simulated, the current one first. A simulation plays
+   * as many generations as there are weights, or to the end of the game when there are none.
+   *
+   * Without a judge a simulation stops at the end of the current generation at the latest. It is scored on its VP plus
+   * what each player could still gain in a last generation, as the end-game model sees it from that player's seat.
    */
-  horizon: number;
-  /* The same for choosing a plan, which takes longer to pay off. */
-  planHorizon: number;
+  looks: ReadonlyArray<number>;
   /* Standard deviations of doubt by which a candidate must trail the best to be given up on. 0 for never. */
   giveUp: number;
   /* How much of a position's worth goes by the chance to win, 0 to 1. The rest goes by the VP margin. */
@@ -72,25 +72,26 @@ export const DEFAULT_SEARCH_OPTIONS: Readonly<SearchOptions> = {
   details: 4,
   openings: 8,
   worlds: 64,
-  budgetMs: 1000,
-  maxSimulations: 24,
-  patience: {opening: 5, plan: 4},
+  budgetMs: 2000,
+  maxSimulations: 30,
+  patience: {opening: 4, plan: 2},
   choices: ['turn', 'detail', 'buy', 'draft', 'opening', 'plan'],
   plans: PLAN_NAMES,
   maxStepsLeft: 12,
   minGeneration: 9,
-  horizon: 0,
-  planHorizon: 1,
+  // Early looks are steady but too hopeful, late ones honest but noisy. Fitted to games played to the end.
+  looks: [0.2, 0.4, 0.4],
   giveUp: 1,
-  winShare: 0,
+  winShare: 0.25,
   // Measured on a few hundred decisions, each played out in two dozen worlds.
   priors: {
-    turn: {handicap: 0.8, spread: 1.8, noise: 1.2},
-    detail: {handicap: 0.5, spread: 1.1, noise: 1},
-    buy: {handicap: 0.6, spread: 1.5, noise: 1.2},
-    draft: {handicap: 0.6, spread: 1.7, noise: 1.8},
-    opening: {handicap: 3, spread: 3.5, noise: 3},
-    plan: {handicap: 0.2, spread: 0.9, noise: 2.2},
+    turn: {handicap: 1, spread: 2, noise: 1.5},
+    detail: {handicap: 0.6, spread: 1.1, noise: 1.3},
+    buy: {handicap: 0.35, spread: 1.5, noise: 1.4},
+    draft: {handicap: 1.2, spread: 2, noise: 2.2},
+    opening: {handicap: 3, spread: 3.4, noise: 3},
+    // Plans are seldom far apart, and one is worth little unless the bot sticks to it.
+    plan: {handicap: 1, spread: 0.7, noise: 2},
   },
   seed: 1,
 };
@@ -144,8 +145,9 @@ class Trial {
   private readonly budgetMs: number;
   private readonly maxSimulations: number;
   private next = 0;
-  /* The longest a simulation has taken so far, in ms. */
-  private pace = 0;
+  /* Simulations that are finished, and the time they took together. */
+  private finished = 0;
+  private spentMs = 0;
 
   constructor(public readonly choice: Choice, public readonly problem: Problem, options: SearchOptions, private readonly now: () => number) {
     const patience = options.patience[choice] ?? 1;
@@ -170,7 +172,8 @@ class Trial {
       return undefined;
     }
     const elapsed = this.elapsedMs;
-    if (elapsed >= this.budgetMs || elapsed + this.pace * live.length > this.budgetMs) {
+    const expected = this.finished === 0 ? 0 : live.length * this.spentMs / this.finished;
+    if (elapsed >= this.budgetMs || elapsed + expected > this.budgetMs) {
       return undefined;
     }
     this.simulations += live.length;
@@ -179,7 +182,8 @@ class Trial {
 
   /* Takes in the results of a world with `count` lines that took `ms` to play. */
   public give(results: WorldResults | Incomparable, count: number, ms: number): void {
-    this.pace = Math.max(this.pace, ms / count);
+    this.finished += count;
+    this.spentMs += ms;
     if (results === 'incomparable') {
       this.abandoned = true;
     } else {
@@ -274,7 +278,7 @@ export class Lookahead {
       return input instanceof SelectCard && input.cards === player.preludeCardsInHand;
     }
     return input instanceof OrOptions &&
-      (ACTION_MENU_TITLES.includes(titleText(input.title)) || mentions(titleText(input.options[0].title), 'take first action of'));
+      (ACTION_MENU_TITLES.includes(titleText(input.title)) || input.options.some((o) => mentions(titleText(o.title), 'take first action of')));
   }
 
   /* Whether search may reorder `player`'s pending answer in `game`. */
@@ -370,7 +374,7 @@ export class Lookahead {
   private* thoughts(game: IGame, player: IPlayer, answers: ReadonlyArray<InputResponse>): Generator<Trial, Array<InputResponse>, void> {
     const move = this.moveBefore(game, player);
     const applies = this.applies(game, player);
-    if (applies && this.isTimeToPlan(game, player)) {
+    if (this.isTimeToPlan(game, player)) {
       const trial = this.trial(game, player, 'plan', this.planLines(player));
       yield trial;
       this.adopt(game, player, trial.problem.lines[this.conclude(trial)].plan);
@@ -405,7 +409,7 @@ export class Lookahead {
   private isTimeToPlan(game: IGame, player: IPlayer): boolean {
     const choice = Lookahead.choice(game, player);
     return this.judges(game) && this.options.choices.includes('plan') && this.options.plans.length > 1 &&
-      choice !== 'opening' && choice !== 'detail' && this.plans.get(player.id)?.generation !== game.generation;
+      (choice === 'draft' || choice === 'buy' || choice === 'turn') && this.plans.get(player.id)?.generation !== game.generation;
   }
 
   /* The plan the seat has, then every other one. */
@@ -548,7 +552,7 @@ export class Lookahead {
       since: [...since],
       prompt: since.length === 0 ? undefined : Simulator.prompt(player),
       lines,
-      horizon: choice === 'plan' ? this.options.planHorizon : this.options.horizon,
+      looks: this.judges(game) ? this.options.looks : this.options.looks.slice(0, 1),
       seed: [this.options.seed, this.decisions, game.generation],
     };
     return new Trial(choice, problem, this.options, this.now);

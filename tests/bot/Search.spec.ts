@@ -9,6 +9,7 @@ import {CardName} from '@/common/cards/CardName';
 import {Phase} from '@/common/Phase';
 import {InputResponse} from '@/common/inputs/InputResponse';
 import {StrongRandom} from '@/common/utils/Random';
+import {PLAN_NAMES, Playbook} from '@/server/bot/plans';
 import {Policy, SmartPolicy} from '@/server/bot/policy';
 import {Choice, Lookahead} from '@/server/bot/search';
 import {Simulator} from '@/server/bot/simulator';
@@ -25,7 +26,7 @@ import {restoreTestDatabase, restoreTestGameLoader, setTestDatabase, setTestGame
 
 const policy = new SmartPolicy();
 // Small enough to keep the suite quick on a busy machine, big enough to compare candidates over two worlds.
-const OPTIONS = {candidates: 2, worlds: 2, budgetMs: 1e9, horizon: 0};
+const OPTIONS = {candidates: 2, worlds: 2, budgetMs: 1e9, looks: [1]};
 
 /* Plays a fresh game with the policy in both seats, up to the first decision the default search gate admits. */
 function lateGame(): {game: IGame, bot: IPlayer} {
@@ -259,7 +260,7 @@ describe('Search', () => {
     // A clock that moves 50 ms on every reading, so the result does not depend on how fast the machine is. It is read
     // three times per world, which makes each one cost 150 ms.
     let time = 0;
-    const lookahead = new Lookahead(policy, {candidates: 2, worlds: 1000, budgetMs: 1000, horizon: 0}, undefined, () => time += 50);
+    const lookahead = new Lookahead(policy, {candidates: 2, worlds: 1000, budgetMs: 1000, looks: [1]}, undefined, () => time += 50);
 
     lookahead.rank(game, bot, answersFor(bot));
 
@@ -269,7 +270,7 @@ describe('Search', () => {
 
   it('stops at its simulation cap', () => {
     const {game, bot} = lateGame();
-    const lookahead = new Lookahead(policy, {candidates: 2, worlds: 1000, budgetMs: 1e9, maxSimulations: 7, horizon: 0});
+    const lookahead = new Lookahead(policy, {candidates: 2, worlds: 1000, budgetMs: 1e9, maxSimulations: 7, looks: [1]});
 
     lookahead.rank(game, bot, answersFor(bot));
 
@@ -289,7 +290,7 @@ describe('Search', () => {
   it('can stop simulations early and score them with the end-game model', () => {
     const {game, bot} = lateGame();
     const answers = answersFor(bot);
-    const lookahead = new Lookahead(policy, {...OPTIONS, horizon: 0});
+    const lookahead = new Lookahead(policy, {...OPTIONS, looks: [1]});
 
     const ranked = lookahead.rank(game, bot, answers);
 
@@ -313,18 +314,22 @@ describe('Search', () => {
     }
   });
 
-  it('considers openings for different plans', () => {
+  it('considers the favourite opening of every plan', () => {
     const {bot} = gameAt('opening', 1);
-    const lines = new Lookahead(policy, {openings: 2}, Judge.standard()).lines(bot, policy.respond(BotView.of(bot)));
+    const view = BotView.of(bot);
+    const answers = policy.respond(view);
+    const lines = new Lookahead(policy, {openings: 2}, Judge.standard()).lines(bot, answers).map((line) => JSON.stringify(line.answer));
 
-    expect(lines.slice(0, 2).map((line) => line.plan)).deep.eq(['balanced', 'balanced']);
-    expect(new Set(lines.map((line) => line.plan)).size).greaterThan(1);
-    expect(new Set(lines.map((line) => JSON.stringify(line.answer))).size).eq(lines.length);
+    expect(lines.slice(0, 2)).deep.eq(answers.slice(0, 2).map((a) => JSON.stringify(a)));
+    expect(new Set(lines).size).eq(lines.length);
+    for (const plan of PLAN_NAMES) {
+      expect(lines).includes(JSON.stringify(new Playbook(policy).policy(plan).respond(view)[0]));
+    }
   });
 
   it('settles on a plan once per generation', () => {
     const {game, bot} = gameAt('draft', 3);
-    const lookahead = new Lookahead(policy, {maxSimulations: 6, patience: {}, planHorizon: 0, plans: ['balanced', 'engine', 'race']}, Judge.standard());
+    const lookahead = new Lookahead(policy, {maxSimulations: 6, patience: {}, looks: [1], plans: ['balanced', 'engine', 'race']}, Judge.standard());
 
     lookahead.rank(game, bot, policy.respond(BotView.of(bot)));
     lookahead.rank(game, bot, policy.respond(BotView.of(bot)));
@@ -337,7 +342,7 @@ describe('Search', () => {
 
   it('looks ahead at a detail of the move under way', () => {
     const {game, bot} = gameAt('turn', 2);
-    const lookahead = new Lookahead(policy, {maxSimulations: 4, choices: ['turn', 'detail']}, Judge.standard());
+    const lookahead = new Lookahead(policy, {maxSimulations: 4, looks: [1], choices: ['turn', 'detail']}, Judge.standard());
     while (game.phase !== Phase.END && lookahead.stats.choices.detail === undefined) {
       for (const player of game.players) {
         if (player.getWaitingFor() !== undefined && player.getWaitingFor()?.optional !== true) {

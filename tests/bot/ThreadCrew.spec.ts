@@ -32,7 +32,7 @@ describe('ThreadCrew', () => {
       since: [],
       prompt: undefined,
       lines: policy.respond(BotView.of(player)).slice(0, 2).map((answer) => ({answer, plan: 'balanced'})),
-      horizon: 0,
+      looks: [1],
       seed: [1, 2, 3],
     };
   }

@@ -23,6 +23,9 @@ function plain(view: PlayerViewModel): unknown {
   }
   for (const s of copy.game.spaces) {
     delete s.a9;
+    delete s.nomads;
+    delete s.cathedral;
+    delete s.gagarin;
   }
   return copy;
 }

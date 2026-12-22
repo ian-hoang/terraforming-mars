@@ -210,7 +210,7 @@ export function makePolicy(spec: PolicySpec, label: string, seed: number): Polic
 export function describePolicy(spec: PolicySpec): string {
   const notes: Array<string> = [];
   if (spec.params !== undefined) {
-    notes.push(typeof spec.params === 'string' ? spec.params : 'beliefs from a file');
+    notes.push(typeof spec.params === 'string' ? spec.params : 'its own lessons');
   }
   if (spec.search !== undefined) {
     notes.push(JSON.stringify(spec.search));
@@ -567,9 +567,19 @@ export class MatchSummary {
   }
 }
 
-/* Describes what A's lookahead did per game, one line per kind of choice. Empty when A doesn't look ahead. */
+/* The largest entries of `counts`, per game. */
+function most(counts: ReadonlyMap<string, number>, games: number, top: number): string {
+  return [...counts].sort((a, b) => b[1] - a[1]).slice(0, top).map(([name, n]) => `${name} ${(n / games).toFixed(1)}`).join(', ');
+}
+
+/*
+ * Describes what A's lookahead did per game: a line per kind of choice, the plans it followed, and the changes of mind
+ * it made most. Empty when A doesn't look ahead.
+ */
 function describeSearch(results: ReadonlyArray<DealResult>): ReadonlyArray<string> {
   const totals = new Map<Choice, ChoiceStats>();
+  const plans = new Map<string, number>();
+  const changes = new Map<string, number>();
   let games = 0;
   let ms = 0;
   let errors = 0;
@@ -589,6 +599,13 @@ function describeSearch(results: ReadonlyArray<DealResult>): ReadonlyArray<strin
         gain: t.gain + stats.gain,
       });
     }
+    for (const [plan, count] of Object.entries(game.search.plans)) {
+      plans.set(plan, (plans.get(plan) ?? 0) + count);
+    }
+    for (const [change, count] of Object.entries(game.search.changes)) {
+      const kind = change.replace(/, .* gen left$/, '');
+      changes.set(kind, (changes.get(kind) ?? 0) + count);
+    }
   }
   if (games === 0) {
     return [];
@@ -598,6 +615,8 @@ function describeSearch(results: ReadonlyArray<DealResult>): ReadonlyArray<strin
     `A's lookahead per game: ${(ms / games / 1000).toFixed(1)}s, ${per(errors)} errors`,
     ...[...totals].map(([choice, t]) =>
       `  ${choice}: ${per(t.searched)} searched, ${per(t.changed)} changed, ${per(t.simulations)} simulations, expected gain ${per(t.gain)} VP`),
+    `  plans: ${most(plans, games, 12)}`,
+    `  changes of mind: ${most(changes, games, 12)}`,
   ];
 }
 
@@ -700,8 +719,9 @@ const USAGE = `Usage: npx tsx bot/arena.ts [flags]
   --seed S         first deal's seed (default 1); deals use seeds S..S+N-1
   --a KIND         bot A: smart | default | baseline | random | plan | search | judge (default smart)
   --b KIND         bot B (default baseline)
-  --a-params SPEC  knob overrides for A, e.g. discount=0.88,holdValue=0.8, or a file of beliefs bot/learn.py wrote
+  --a-params SPEC  knob overrides for A, e.g. discount=0.88,holdValue=0.8
   --b-params SPEC  knob overrides for B
+  --a-lessons FILE lessons for A instead of its own, as bot/teach.ts writes them; --b-lessons for B
   --a-search JSON  search settings for A, e.g. '{"candidates":4,"maxSimulations":48}'; --b-search for B
   --a-plan NAME    the plan A plays toward if it's the plan bot; --b-plan for B
   --a-judge FILE   the judge A uses (default src/server/bot/judge.json); --b-judge for B
@@ -727,10 +747,11 @@ function parsePolicy(flags: Flags, side: 'a' | 'b', fallback: PolicyKind): Polic
     throw new Error(`--${side}-plan takes ${PLAN_NAMES.join(', ')}`);
   }
   const search = flags.get(`${side}-search`);
+  const lessons = flags.get(`${side}-lessons`);
   const params = flags.get(`${side}-params`);
   return {
     kind,
-    params: params?.endsWith('.json') ? JSON.parse(fs.readFileSync(params, 'utf8')) : params,
+    params: lessons === undefined ? params : {...withParams({...DEFAULT_PARAMS}, params), lessons: JSON.parse(fs.readFileSync(lessons, 'utf8'))},
     search: search === undefined ? undefined : JSON.parse(search),
     judge: flags.get(`${side}-judge`),
     plan,
@@ -742,7 +763,7 @@ async function main(): Promise<number> {
     console.log(USAGE);
     return 0;
   }
-  const flags = new Flags(process.argv.slice(2), ['games', 'a', 'b', 'a-params', 'b-params', 'a-search', 'b-search', 'a-judge', 'b-judge', 'a-plan', 'b-plan', ...GAME_FLAGS]);
+  const flags = new Flags(process.argv.slice(2), ['games', 'a', 'b', 'a-params', 'b-params', 'a-search', 'b-search', 'a-judge', 'b-judge', 'a-plan', 'b-plan', 'a-lessons', 'b-lessons', ...GAME_FLAGS]);
   const deals = flags.number('games', 100, (n) => Number.isInteger(n) && n > 0);
   const seed0 = flags.number('seed', 1, (n) => Number.isSafeInteger(n) && n >= 0);
   const jobs = flags.number('jobs', 1, (n) => Number.isInteger(n) && n > 0);

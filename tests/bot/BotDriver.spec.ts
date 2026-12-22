@@ -36,7 +36,7 @@ describe('BotDriver', () => {
 
   it('reads the time per decision', () => {
     expect(BotDriver.searchFromEnvironment({BOT_SEARCH_MS: '150'})?.options.budgetMs).eq(150);
-    expect(BotDriver.searchFromEnvironment({})?.options.budgetMs).eq(1000);
+    expect(BotDriver.searchFromEnvironment({})?.options.budgetMs).eq(2000);
   });
 
   it('normalizes play-vs-bot requests', () => {
@@ -75,7 +75,7 @@ describe('BotDriver', () => {
   });
 
   it('looks ahead when search is on', async () => {
-    const lookahead = new Lookahead(new SmartPolicy(), {candidates: 2, worlds: 2, budgetMs: 5000, horizon: 0});
+    const lookahead = new Lookahead(new SmartPolicy(), {candidates: 2, worlds: 2, budgetMs: 5000, looks: [1]});
     const {game, bot} = botTurnToSearch(lookahead);
     const input = bot.getWaitingFor();
     BotDriver.search = lookahead;
@@ -89,7 +89,7 @@ describe('BotDriver', () => {
   });
 
   it('plays nothing when the game was replaced while the bot was thinking', async () => {
-    const lookahead = new Lookahead(new SmartPolicy(), {candidates: 2, worlds: 1, budgetMs: 5000, horizon: 0});
+    const lookahead = new Lookahead(new SmartPolicy(), {candidates: 2, worlds: 1, budgetMs: 5000, looks: [1]});
     const {game, bot} = botTurnToSearch(lookahead);
     const input = bot.getWaitingFor();
     BotDriver.search = lookahead;
@@ -108,7 +108,7 @@ describe('BotDriver', () => {
         throw new Error('broken on purpose');
       },
     };
-    const lookahead = new Lookahead(broken, {worlds: 2, budgetMs: 5000, horizon: 0});
+    const lookahead = new Lookahead(broken, {worlds: 2, budgetMs: 5000, looks: [1]});
     const {game, bot} = botTurnToSearch(lookahead);
     const input = bot.getWaitingFor();
     BotDriver.search = lookahead;

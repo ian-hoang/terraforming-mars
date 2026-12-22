@@ -4,6 +4,7 @@ import {Phase} from '@/common/Phase';
 import {PlayerId} from '@/common/Types';
 import {InputResponse} from '@/common/inputs/InputResponse';
 import {StrongRandom} from '@/common/utils/Random';
+import {sum} from '@/common/utils/utils';
 import {EndGame} from './endgame';
 import {Judge, Verdict} from './judge';
 import {PlanName, Playbook} from './plans';
@@ -32,10 +33,10 @@ export type Problem = {
   /* What to compare, the bot's own choice first. */
   lines: ReadonlyArray<Line>;
   /*
-   * How far each simulation plays: -1 to the end of the game, otherwise until `horizon` generations after the
-   * current one are over.
+   * How much the seat's standing counts at the end of each generation simulated, the current one first. None to play
+   * to the end of the game.
    */
-  horizon: number;
+  looks: ReadonlyArray<number>;
   /* Three numbers that seed the worlds. */
   seed: ReadonlyArray<number>;
 };
@@ -74,12 +75,26 @@ export class Simulator {
   /* World number `number` of `problem`: the same for every line and on every thread. */
   public world(problem: Problem, number: number): Snapshot {
     const [a, b, c] = problem.seed;
-    const depth = problem.horizon < 0 ? undefined : DECK_DEPTH * (problem.horizon + 1);
+    const depth = problem.looks.length === 0 ? undefined : DECK_DEPTH * problem.looks.length;
     return Snapshot.parse(problem.before).rerandomised(problem.seat, StrongRandom.newInstance([a, b, c, number]), depth);
   }
 
   /* Plays line `c` in `world` and returns how well it does, in VP. Undefined when the game rejects its answer. */
   public play(problem: Problem, world: Snapshot, c: number): number | undefined | Incomparable {
+    const views = this.views(problem, world, c);
+    if (views === undefined || views === 'incomparable') {
+      return views;
+    }
+    const weights = problem.looks.length === 0 ? [1] : problem.looks;
+    const worth = ({margin, win}: Verdict) => (1 - this.winShare) * margin + this.winShare * WIN_WORTH * (2 * win - 1);
+    return views.reduce((acc, view, i) => acc + weights[i] * worth(view), 0) / sum(weights);
+  }
+
+  /*
+   * Plays line `c` in `world` and returns how the seat stands after every generation, one verdict per look (the final
+   * one when there are none). Undefined when the game rejects its answer.
+   */
+  public views(problem: Problem, world: Snapshot, c: number): ReadonlyArray<Verdict> | undefined | Incomparable {
     const sim = world.restore();
     const player = sim.getPlayerById(problem.seat);
     const {answer, plan} = problem.lines[c];
@@ -99,9 +114,13 @@ export class Simulator {
         return undefined;
       }
     }
-    this.playOn(sim, problem.seat, plan, problem.horizon);
-    const {margin, win} = this.standing(sim, problem.seat);
-    return (1 - this.winShare) * margin + this.winShare * WIN_WORTH * (2 * win - 1);
+    const mine = new Map([[problem.seat, this.playbook.policy(plan)]]);
+    const start = sim.generation;
+    const lasts = problem.looks.length === 0 ? [Infinity] : problem.looks.map((_, i) => start + i);
+    return lasts.map((last) => {
+      Simulator.playOut(sim, this.playbook.base, (g) => g.generation > last, mine);
+      return this.standing(sim, problem.seat);
+    });
   }
 
   /* Plays all of `live` in world number `number`. */
@@ -167,12 +186,6 @@ export class Simulator {
         throw new Error('Simulation ran too long');
       }
     }
-  }
-
-  /* Plays `sim` on, `playerId` toward `plan`, as far as `horizon` says. */
-  private playOn(sim: IGame, playerId: PlayerId, plan: PlanName, horizon: number): void {
-    const last = horizon < 0 ? Infinity : sim.generation + horizon;
-    Simulator.playOut(sim, this.playbook.base, (g) => g.generation > last, new Map([[playerId, this.playbook.policy(plan)]]));
   }
 
   /* How well `playerId` stands in `sim`. Certain when it is over, and up to the judge, if there is one, when it isn't. */

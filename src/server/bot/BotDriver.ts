@@ -7,13 +7,16 @@ import {GameLoader} from '@/server/database/GameLoader';
 import {stringToNumber} from '@/server/database/utils';
 import {Judge} from './judge';
 import {SmartPolicy} from './policy';
-import {DEFAULT_SEARCH_OPTIONS, Lookahead} from './search';
+import {DEFAULT_SEARCH_OPTIONS, Lookahead, SearchOptions} from './search';
 import {Responder} from './Responder';
 import {ThreadCrew} from './ThreadCrew';
 import {BotView} from './view';
 
-/* Simulations per decision after which more thinking hardly helps, however fast the machine is. */
-const MAX_SIMULATIONS = 400;
+/*
+ * How the bot looks ahead against a person. There is time to look at more options, and more patiently, than in matches
+ * between bots. After this many simulations more thinking hardly helps, however fast the machine is.
+ */
+const LIVE_OPTIONS: Partial<SearchOptions> = {candidates: 16, details: 6, openings: 12, giveUp: 2, maxSimulations: 400};
 
 /**
  * Plays every seat marked `isBot`.
@@ -47,10 +50,7 @@ export class BotDriver {
     if (flag === '0' || flag === 'false') {
       return undefined;
     }
-    const options = {
-      budgetMs: stringToNumber(env.BOT_SEARCH_MS, DEFAULT_SEARCH_OPTIONS.budgetMs),
-      maxSimulations: MAX_SIMULATIONS,
-    };
+    const options = {...LIVE_OPTIONS, budgetMs: stringToNumber(env.BOT_SEARCH_MS, DEFAULT_SEARCH_OPTIONS.budgetMs)};
     const threads = stringToNumber(env.BOT_THREADS, ThreadCrew.affordable());
     const crew = threads > 0 ? new ThreadCrew(threads, {winShare: DEFAULT_SEARCH_OPTIONS.winShare}) : undefined;
     return new Lookahead(BotDriver.policy, options, Judge.standard(), undefined, crew);

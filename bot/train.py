@@ -295,6 +295,10 @@ def main():
             print(f'pass {number + 1}, network {member + 1}: loss {total / max(1, count):.4f}, held-out R2 {r2[0]:.4f} alone, '
                   f'{r2[1]:.4f} voting, {time.time() - started:.0f}s', flush=True)
     m, w = assess(panel, test)
+    for order, folder in enumerate(args.data):
+        at = games[test] // 10**9 == order
+        if at.sum() >= 50:
+            print(f'{folder}: held-out R2 {1 - ((margin[test][at] - m[at]) ** 2).mean() / margin[test][at].var():.4f}')
     report(m, w, margin[test], win[test], left[test])
     pairs = both_sides(games[test], rows[test, 7])
     if len(pairs):
