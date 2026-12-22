@@ -27,11 +27,43 @@ import {getGlobalParameterTracks, GlobalParameterTracks, GlobalParameterTrackBon
 import {BoardView} from './board';
 import {CardInfo, cardInfo} from './cards';
 import {Knowledge, OTHER_TAG_RATE, TAG_RATE} from './knowledge';
-import {EndGame} from './endgame';
+import {DEFAULT_END_GAME_PARAMS, EndGame} from './endgame';
 import {Politics, rulingPolicy} from './politics';
 import {ColonyBoard} from './colonies';
 import {Territory} from './territory';
 import {PolicyId} from '@/common/turmoil/Types';
+import lessons from './lessons.json';
+
+/*
+ * What experience adds to the bot's own estimate of one thing, in M€.
+ *
+ * What counts is `early` with most of the game ahead (`LESSON_SPAN` generations left or more), `late` near the end, and
+ * a mix of the two in between. In the last generation it fades away: there the bot can work out what a card does.
+ */
+export type Lesson = {
+  /* Added to what playing it is worth. */
+  early?: number;
+  late?: number;
+  /* Added to what holding it to play later is worth, next to a `holdTrust` share of the bot's own estimate. */
+  holdEarly?: number;
+  holdLate?: number;
+  /* Added to what it is worth among the opening choices, on top of the opening book. */
+  opening?: number;
+};
+
+/*
+ * Lessons by the name of what they are about: a card, a corporation, a prelude, a standard project, an award, or a tag
+ * (`tagLesson`).
+ */
+export type Lessons = Readonly<Record<string, Lesson | undefined>>;
+
+/* The names of the lessons about a tag: what one is worth, and what it gains from each one like it already in play. */
+export function tagLesson(tag: Tag, about: 'worth' | 'company'): string {
+  return `${tag} tag ${about}`;
+}
+
+/* Generations left from which a lesson counts as `early` in full. */
+const LESSON_SPAN = 8;
 
 /*
  * Every knob the bot's judgement depends on. The arena tunes these by playing bots against each other.
@@ -135,7 +167,48 @@ export type Params = {
    * 0 ignores the book.
    */
   book: number;
+  /* Share of their face value steel and titanium are worth in stock: they only pay for some cards. */
+  steelRate: number;
+  titaniumRate: number;
+  /* Multipliers on what 1 production of each resource is worth. */
+  megacreditProduction: number;
+  steelProduction: number;
+  titaniumProduction: number;
+  plantProduction: number;
+  energyProduction: number;
+  heatProduction: number;
+  /* Share of a repeatable action's worth the bot counts, for the uses it will miss. */
+  actionShare: number;
+  /* Multiplier on the chance that an empty hex next to a new city gets a greenery. */
+  cityFill: number;
+  /* Multipliers on what claiming a milestone and funding an award are worth. */
+  milestoneWorth: number;
+  awardWorth: number;
+  /* Share of the improved chance at a milestone that a move is credited with when it falls short of completing it. */
+  milestoneStep: number;
+  /* Share of a card's worth that is left when it can't be played at once. */
+  waitShare: number;
+  /* What each card already picked, or in a hand of more than 6, takes off the next one's appeal. */
+  pickStep: number;
+  handStep: number;
+  /* Share of what an opponent would gain from a card that keeping it away from them is worth in a draft. */
+  denial: number;
+  /* M€ the opening keeps back from buying cards, for playing them. */
+  openingReserve: number;
+  /* The end-game model's thresholds for ending the game. See `EndGameParams`. */
+  closeMargin: number;
+  playOnEdge: number;
+  playOnRisk: number;
+  /* Multiplier on how far award standings are expected to drift. */
+  awardSpread: number;
+  /* Share of the bot's own estimate of what holding a card is worth that counts next to a lesson about it, 0 to 1. */
+  holdTrust: number;
+  /* What experience adds to all of these for particular cards, projects and awards. */
+  lessons: Lessons;
 };
+
+/* What the position judge taught the bot. Written by bot/teach.ts. */
+const LEARNED: Lessons = lessons;
 
 export const DEFAULT_PARAMS: Params = {
   vpEarly: 3,
@@ -170,7 +243,34 @@ export const DEFAULT_PARAMS: Params = {
   openingClock: 0,
   plantWorth: 1,
   book: 0.9,
+  steelRate: 0.8,
+  titaniumRate: 0.8,
+  megacreditProduction: 1,
+  steelProduction: 1,
+  titaniumProduction: 1,
+  plantProduction: 1,
+  energyProduction: 1,
+  heatProduction: 1,
+  actionShare: 0.85,
+  cityFill: 1,
+  milestoneWorth: 1,
+  awardWorth: 1,
+  milestoneStep: 0,
+  waitShare: 0.9,
+  pickStep: 0.5,
+  handStep: 0.5,
+  denial: 0.5,
+  openingReserve: 10,
+  closeMargin: DEFAULT_END_GAME_PARAMS.closeMargin,
+  playOnEdge: DEFAULT_END_GAME_PARAMS.playOnEdge,
+  playOnRisk: DEFAULT_END_GAME_PARAMS.playOnRisk,
+  awardSpread: 1,
+  holdTrust: 0.4,
+  lessons: LEARNED,
 };
+
+/* The params that are plain numbers. */
+export type Knob = Exclude<keyof Params, 'lessons'>;
 
 type UnitName = keyof Units;
 const UNIT_NAMES: ReadonlyArray<UnitName> = ['megacredits', 'steel', 'titanium', 'plants', 'energy', 'heat'];
@@ -188,6 +288,9 @@ export type GlobalRaise = {
 
 /* Where the global parameters stand while a raise is being walked up the tracks. */
 type TrackState = {temperature: number, oxygen: number, venus: number, oceans: number};
+
+/* Most tags of its own kind that a tag can gain from. */
+const MOST_COMPANY = 8;
 
 const TAG_VALUES: Partial<Record<Tag, number>> = {
   [Tag.SCIENCE]: 2,
@@ -270,6 +373,7 @@ export class Econ {
   private bestColonyCache: number | undefined;
   private freeDelegateCache: number | undefined;
   private readonly actionCurveCache = new Map<string, number>();
+  private readonly cardValueCache = new Map<string, number>();
   /* The ruling party's policy this generation, unless it doesn't apply to the bot. Undefined without Turmoil. */
   public readonly policy: PolicyId | undefined;
 
@@ -277,7 +381,7 @@ export class Econ {
     const game = view.game;
     this.me = view.thisPlayer;
     this.opponents = view.players.filter((p) => p.color !== view.thisPlayer.color);
-    this.board = new BoardView(game.spaces);
+    this.board = BoardView.of(game.spaces);
     this.tracks = getGlobalParameterTracks(game.gameOptions.boardName);
     this.tempSteps = Math.max(0, (MAX_TEMPERATURE - game.temperature) / 2);
     this.oxygenSteps = Math.max(0, MAX_OXYGEN_LEVEL - game.oxygenLevel);
@@ -287,7 +391,8 @@ export class Econ {
     this.stepsLeft = this.tempSteps + this.oxygenSteps + this.oceanSteps + venusCounts;
 
     const players = view.players.length;
-    this.endGame = new EndGame(view);
+    const {closeMargin, playOnEdge, playOnRisk} = params;
+    this.endGame = new EndGame(view, {...DEFAULT_END_GAME_PARAMS, closeMargin, playOnEdge, playOnRisk});
     if (players === 1) {
       const totalSteps = 19 + 14 + 9 + (game.gameOptions.requiresVenusTrackCompletion ? 15 : 0);
       const elapsed = Math.max(1, game.generation - 1);
@@ -642,7 +747,7 @@ export class Econ {
 
   /* Estimates the share of the empty land around a city that greeneries will fill before the game ends. */
   private cityFill(gensLeft: number): number {
-    return Math.min(0.4, 0.05 + 0.08 * gensLeft);
+    return this.params.cityFill * Math.min(0.4, 0.05 + 0.08 * gensLeft);
   }
 
   /*
@@ -743,8 +848,8 @@ export class Econ {
   public unit(r: UnitName, gensLeft = this.gensLeft): number {
     switch (r) {
     case 'megacredits': return 1;
-    case 'steel': return this.me.steelValue * 0.8;
-    case 'titanium': return this.me.titaniumValue * 0.8;
+    case 'steel': return this.me.steelValue * this.params.steelRate;
+    case 'titanium': return this.me.titaniumValue * this.params.titaniumRate;
     case 'plants': return this.greenery(gensLeft) / 8 * this.params.plantWorth;
     case 'heat': return this.heatUnit(gensLeft);
     case 'energy': return this.hasEnergySink() ? Math.max(this.heatUnit(gensLeft), 1) + 0.2 : this.heatUnit(gensLeft) + 0.2;
@@ -802,7 +907,7 @@ export class Econ {
     const heat = this.heatUnit(gensLeft);
     // The first few points power cards and actions; the rest is just next generation's heat.
     const perGen = level < this.energyDemand(gensLeft) ? Math.max(heat, 1) + 0.5 : heat;
-    return perGen * this.annuity(gensLeft);
+    return perGen * this.annuity(gensLeft) * this.params.energyProduction;
   }
 
   /* What +1 production of a resource is worth over the rest of the game. */
@@ -812,7 +917,17 @@ export class Econ {
     }
     const annuity = this.annuity(gensLeft);
     const patience = r === 'plants' ? this.params.plantPatience : 0;
-    return this.unit(r, gensLeft) * (annuity + patience * Math.max(0, gensLeft - annuity));
+    return this.unit(r, gensLeft) * (annuity + patience * Math.max(0, gensLeft - annuity)) * this.productionScale(r);
+  }
+
+  private productionScale(r: Exclude<UnitName, 'energy'>): number {
+    switch (r) {
+    case 'megacredits': return this.params.megacreditProduction;
+    case 'steel': return this.params.steelProduction;
+    case 'titanium': return this.params.titaniumProduction;
+    case 'plants': return this.params.plantProduction;
+    case 'heat': return this.params.heatProduction;
+    }
   }
 
   /* What changing a production by `amount` (negative to lose it) is worth. */
@@ -1277,12 +1392,12 @@ export class Econ {
     const uses = 1 + this.annuity(gensLeft);
     if (info.actionBehavior !== undefined) {
       if (this.params.actionCurve > 0) {
-        return this.actionCurveValue(info, info.actionBehavior, gensLeft) * 0.85;
+        return this.actionCurveValue(info, info.actionBehavior, gensLeft) * this.params.actionShare;
       }
-      return this.actionPerUse(info, gensLeft) * uses * 0.85;
+      return this.actionPerUse(info, gensLeft) * uses * this.params.actionShare;
     }
     if (info.hasCodedAction) {
-      return 1.5 * uses * 0.85;
+      return 1.5 * uses * this.params.actionShare;
     }
     return 0;
   }
@@ -1347,7 +1462,12 @@ export class Econ {
       return 0;
     }
     const scale = this.params.tagWeight * Math.min(1, (gensLeft + 1) / 4);
-    return info.tags.reduce((acc, t) => acc + (TAG_VALUES[t] ?? 0.3), 0) * scale;
+    let v = 0;
+    for (const t of info.tags) {
+      v += (TAG_VALUES[t] ?? 0.3) * scale + this.lesson(tagLesson(t, 'worth'), gensLeft) +
+        Math.min(MOST_COMPANY, this.me.tags[t] ?? 0) * this.lesson(tagLesson(t, 'company'), gensLeft);
+    }
+    return v;
   }
 
   private discountValue(info: CardInfo, gensLeft: number): number {
@@ -1366,6 +1486,42 @@ export class Econ {
 
   /* Gross value of playing the card right now (or `gensLeft` from the end), before paying for it. */
   public cardValue(info: CardInfo, gensLeft = this.gensLeft): number {
+    return this.ownValue(info, gensLeft) + this.lesson(info.name, gensLeft);
+  }
+
+  /* The same by the bot's own reckoning, without the lessons about the card. */
+  private ownValue(info: CardInfo, gensLeft: number): number {
+    const key = `${info.name}|${gensLeft}`;
+    let value = this.cardValueCache.get(key);
+    if (value === undefined) {
+      value = this.appraise(info, gensLeft);
+      this.cardValueCache.set(key, value);
+    }
+    return value;
+  }
+
+  /* M€ experience adds to what playing the card, buying the project or funding the award `name` is worth. */
+  public lesson(name: string, gensLeft = this.gensLeft): number {
+    const lesson = this.params.lessons[name];
+    if (lesson === undefined) {
+      return 0;
+    }
+    return Econ.between(lesson.early, lesson.late, gensLeft);
+  }
+
+  /* What a lesson says with `gensLeft` to go, between what it says early and late in the game. */
+  private static between(early = 0, late = 0, gensLeft: number): number {
+    const ahead = Econ.ahead(gensLeft, LESSON_SPAN);
+    return (ahead * early + (1 - ahead) * late) * Econ.ahead(gensLeft, 1);
+  }
+
+  /* How much of the next `span` generations is still to come, 0 to 1. */
+  private static ahead(gensLeft: number, span: number): number {
+    return Math.max(0, Math.min(1, gensLeft / span));
+  }
+
+  /* The bot's own estimate of `cardValue`, before experience has its say. */
+  private appraise(info: CardInfo, gensLeft: number): number {
     let v = this.behavior(info.behavior, info, gensLeft);
     v += this.printedVictoryPoints(info, gensLeft);
     v += this.actionValue(info, gensLeft);
@@ -1469,18 +1625,27 @@ export class Econ {
       return -10;
     }
     const later = Math.max(0, this.gensLeft - req.delay);
-    return this.heldValue(this.cardValue(info, later), cost ?? info.cost, req.delay);
+    return this.heldValue(info, later, cost ?? info.cost, req.delay);
   }
 
   /*
-   * Net value of a card worth `value` once played, bought for `cost` M€ and playable in `delay` generations.
+   * Net value of holding a card that can be played in `delay` generations, with `gensLeft` still to come then, for
+   * `cost` M€.
    *
    * Waiting has a cost: uncertainty, and money tied up. A gain shrinks by `waitDiscount` for every generation of the
    * wait; a loss stays whole.
    */
-  public heldValue(value: number, cost: number, delay: number): number {
-    const net = value * (delay > 0 ? 0.9 : 1) - cost * this.moneyWeight();
-    return net > 0 ? net * Math.pow(this.params.waitDiscount, delay) : net;
+  public heldValue(info: CardInfo, gensLeft: number, cost: number, delay: number): number {
+    const {waitShare, waitDiscount, holdTrust, lessons} = this.params;
+    const lesson = lessons[info.name];
+    const known = lesson?.holdEarly !== undefined;
+    const net = (known ? this.ownValue(info, gensLeft) : this.cardValue(info, gensLeft)) * (delay > 0 ? waitShare : 1) - cost * this.moneyWeight();
+    const own = net > 0 ? net * Math.pow(waitDiscount, delay) : net;
+    if (!known) {
+      return own;
+    }
+    const trust = 1 - (1 - holdTrust) * Econ.ahead(this.gensLeft, 1);
+    return trust * own + Econ.between(lesson.holdEarly, lesson.holdLate, this.gensLeft);
   }
 
   /* Value of a corporation for the whole game. */

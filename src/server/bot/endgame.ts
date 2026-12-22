@@ -69,6 +69,8 @@ const AQUIFER = 18;
 const GREENERY = 23;
 const CITY = 25;
 const AIR_SCRAPPING = 15;
+/* The least M€ one step from a standard project can cost: the asteroid, less Standard Technology's 3 M€. */
+const LEAST_STEP_PRICE = ASTEROID - 3;
 
 /* One player's score as the game stands now, by source, built from public information only. */
 export type ScoreEstimate = {
@@ -176,6 +178,8 @@ class Tracks {
   public readonly venusCounts: boolean;
   /* True when the Venus track is in the game at all. */
   public readonly venusInPlay: boolean;
+  /* Most steps the bonuses printed on the tracks can add over a whole game. */
+  public readonly mostBonusSteps: number;
 
   constructor(view: PlayerViewModel) {
     const options = view.game.gameOptions;
@@ -183,6 +187,8 @@ class Tracks {
     this.bonuses = getGlobalParameterTracks(options.boardName);
     this.venusInPlay = options.expansions.venus === true;
     this.venusCounts = this.venusInPlay && options.requiresVenusTrackCompletion === true;
+    const {temperature, oxygen, venus} = this.bonuses;
+    this.mostBonusSteps = [...temperature, ...oxygen, ...venus].filter((b) => b.bonus === 'ocean' || b.bonus === 'temperature').length;
   }
 
   public temperatureLeft(l: Levels): number {
@@ -287,6 +293,9 @@ class Tracks {
   }
 }
 
+/* M€ that finishing the tracks costs at standard project prices, by where they stand. There are a few thousand cases. */
+const standardPrices = new Map<string, number>();
+
 /* The plain text of an input title. */
 function titleText(title: string | Message): string {
   return typeof title === 'string' ? title : title.message;
@@ -333,7 +342,7 @@ export class EndGame {
   constructor(public readonly view: PlayerViewModel, public readonly params: EndGameParams = DEFAULT_END_GAME_PARAMS) {
     this.me = view.thisPlayer;
     this.players = view.players;
-    this.board = new BoardView(view.game.spaces);
+    this.board = BoardView.of(view.game.spaces);
     this.tracks = new Tracks(view);
     const game = view.game;
     this.levels = {temperature: game.temperature, oxygen: game.oxygenLevel, oceans: game.oceans, venus: game.venusScaleLevel};
@@ -862,7 +871,29 @@ export class EndGame {
 
   /* True when the player with `color` can complete every global parameter this generation by itself. */
   public canEndAlone(color: Color = this.me.color): boolean {
-    return this.finish(color).canFinish;
+    return this.stepsLeft() <= this.mostSteps(color) && this.finish(color).canFinish;
+  }
+
+  /*
+   * A number of steps the player with `color` surely can't beat this generation, from what it visibly holds.
+   *
+   * Generous but quick: most of the game the tracks are far out of anyone's reach, and this settles it.
+   */
+  private mostSteps(color: Color): number {
+    if (this.passed(color)) {
+      return 0;
+    }
+    const p = this.player(color);
+    const w = this.wallet(p);
+    const free = w.heat / HEAT_FOR_TEMPERATURE + w.plants / this.plantsPerGreenery(color);
+    const money = (w.megacredits + (w.heatIsMoney ? w.heat : 0)) / LEAST_STEP_PRICE;
+    let steps = free + money + this.tracks.mostBonusSteps;
+    if (color === this.me.color) {
+      for (const c of this.hand()) {
+        steps += c.temperature + c.oxygen + c.oceans + c.venus;
+      }
+    }
+    return steps;
   }
 
   /*
@@ -884,14 +915,30 @@ export class EndGame {
     const before = this.tracks.stepsLeft(l);
     const active = this.players.filter((p) => !this.passed(p.color));
     const wallets = active.map((p) => this.wallet(p));
+    const {free, finishCost, money} = this.tableMeans(active, wallets, l);
+    active.forEach((p, i) => this.buySteps(wallets[i], l, this.stepOptions(p), false));
+    return {free, steps: before - this.tracks.stepsLeft(l), finishCost, money};
+  }
+
+  /* `tablePlan` without `steps`. Uses the heat and plants of the `active` players up, in `wallets` and `l`. */
+  private tableMeans(active: ReadonlyArray<PublicPlayerModel>, wallets: ReadonlyArray<Wallet>, l: Levels): Omit<TablePlan, 'steps'> {
+    const before = this.tracks.stepsLeft(l);
     active.forEach((p, i) => this.freeSteps(wallets[i], l, this.plantsPerGreenery(p.color)));
     const free = before - this.tracks.stepsLeft(l);
     const money = wallets.reduce((acc, w) => acc + w.megacredits + (w.heatIsMoney ? w.heat : 0), 0);
-    const pooled = {...l};
-    const sps = this.standardProjects(this.me).filter((o) => !o.city).map((o) => ({...o, rebate: 0}));
-    const cost = this.buySteps({...this.wallet(this.me), megacredits: Infinity, steel: 0, titanium: 0, heat: 0}, pooled, sps, true).spent;
-    active.forEach((p, i) => this.buySteps(wallets[i], l, this.stepOptions(p), false));
-    return {free, steps: before - this.tracks.stepsLeft(l), finishCost: cost, money};
+    return {free, finishCost: this.standardPrice(l), money};
+  }
+
+  /* M€ that finishing the tracks from `l` costs with standard projects alone, at full price. */
+  private standardPrice(l: Levels): number {
+    const key = `${this.view.game.gameOptions.boardName} ${this.tracks.venusInPlay} ${this.tracks.venusCounts} ${l.temperature} ${l.oxygen} ${l.oceans} ${l.venus}`;
+    let price = standardPrices.get(key);
+    if (price === undefined) {
+      const sps = this.standardProjects(this.me).filter((o) => !o.city).map((o) => ({...o, rebate: 0}));
+      price = this.buySteps({...this.wallet(this.me), megacredits: Infinity, steel: 0, titanium: 0, heat: 0}, {...l}, sps, true).spent;
+      standardPrices.set(key, price);
+    }
+    return price;
   }
 
   // ---------- 4. Last-generation gain ----------
@@ -1216,8 +1263,8 @@ export class EndGame {
       return 0;
     }
     const params = this.params;
-    const plan = this.tablePlan();
     const active = this.players.filter((p) => !this.passed(p.color));
+    const plan = this.tableMeans(active, active.map((p) => this.wallet(p)), {...this.levels});
     const activeIncome = active.reduce((acc, p) => acc + this.baseIncome(p), 0);
     if (plan.finishCost <= params.endSpend * Math.min(activeIncome, plan.money) + params.stockSpend * plan.money) {
       return 0;
@@ -1312,11 +1359,19 @@ export class EndGame {
     if (this.adviceCache !== undefined) {
       return this.adviceCache;
     }
-    const playOnGain = this.playOnGain();
     if (!this.canEndAlone()) {
-      this.adviceCache = {close: false, reason: 'cannot', margin: NaN, playOnGain};
+      const gain = () => this.playOnGain();
+      this.adviceCache = {
+        close: false,
+        reason: 'cannot',
+        margin: NaN,
+        get playOnGain() {
+          return gain();
+        },
+      };
       return this.adviceCache;
     }
+    const playOnGain = this.playOnGain();
     const margin = this.closingMargin();
     const advice = (close: boolean, reason: CloseAdvice['reason']): CloseAdvice => {
       this.adviceCache = {close, reason, margin, playOnGain};

@@ -1,174 +1,118 @@
-import {Game} from '@/server/Game';
 import {IGame} from '@/server/IGame';
 import {IPlayer} from '@/server/IPlayer';
-import {SerializedGame} from '@/server/SerializedGame';
-import {SerializedDeck} from '@/server/cards/SerializedDeck';
+import {ICard} from '@/server/cards/ICard';
 import {OrOptions} from '@/server/inputs/OrOptions';
-import {Server} from '@/server/models/ServerModel';
+import {SelectCard} from '@/server/inputs/SelectCard';
+import {SelectInitialCards} from '@/server/inputs/SelectInitialCards';
+import {CardName} from '@/common/cards/CardName';
 import {Phase} from '@/common/Phase';
-import {PlayerId} from '@/common/Types';
+import {GameId, PlayerId} from '@/common/Types';
 import {InputResponse} from '@/common/inputs/InputResponse';
 import {PlayerViewModel} from '@/common/models/PlayerModel';
-import {Clock, Timer} from '@/common/Timer';
-import {Random, StrongRandom} from '@/common/utils/Random';
+import {Contest, Prior} from './contest';
 import {EndGame} from './endgame';
+import {Judge} from './judge';
+import {PLAN_NAMES, PLANS, PlanName, Playbook} from './plans';
 import {Policy} from './policy';
-import {Responder} from './Responder';
-import {titleText} from './text';
-
-/* A clock stuck at one moment, so a simulation's timers leave the shared `Timer` state where it was. */
-class FrozenClock extends Clock {
-  constructor(private readonly at: number) {
-    super();
-  }
-
-  public override now(): number {
-    return this.at;
-  }
-}
+import {Crew, Incomparable, Line, Problem, Simulator, WorldResults} from './simulator';
+import {Snapshot} from './snapshot';
+import {mentions, titleText} from './text';
+import {BotView} from './view';
 
 /*
- * A frozen copy of a game, from which throwaway simulations are restored.
- *
- * A snapshot holds its own copy of the state, so nothing done to a simulation reaches the real game, and nothing
- * done to the real game reaches the snapshot.
+ * The kinds of choice worth looking ahead on: an action, a detail of the action under way (where a tile goes, which
+ * card gets the microbes), cards to buy, a card to draft, the opening, and what plan to follow this generation.
  */
-export class Snapshot {
-  private constructor(private readonly json: string) {}
-
-  /* Copies `game` as it stands. The game log is left out: no rule reads it. */
-  public static of(game: IGame): Snapshot {
-    return new Snapshot(JSON.stringify({...game.serialize(), gameLog: []}));
-  }
-
-  /* The copied state, for tests and diagnostics. */
-  public state(): SerializedGame {
-    return JSON.parse(this.json);
-  }
-
-  /*
-   * Copies this snapshot with everything `seat` cannot know dealt again at random.
-   *
-   * Opponents keep hands of the same sizes, refilled from the cards `seat` cannot see (the draw pile, the discard
-   * pile and those hands). Every hidden pile is shuffled and the game's random generator gets a fresh state. The
-   * hand of `seat`, and everything public, stay exactly as they are.
-   */
-  public rerandomised(seat: PlayerId, random: Random): Snapshot {
-    const d = this.state();
-    const others = d.players.filter((p) => p.id !== seat);
-    Snapshot.redeal(d.projectDeck, others.map((p) => p.cardsInHand), random);
-    Snapshot.redeal(d.preludeDeck, others.map((p) => p.preludeCardsInHand), random);
-    Snapshot.redeal(d.ceoDeck, others.map((p) => p.ceoCardsInHand), random);
-    Snapshot.shuffle(d.corporationDeck.drawPile, random);
-    const events = d.turmoil?.globalEventDealer;
-    if (events !== undefined) {
-      Snapshot.shuffle('drawPile' in events ? events.drawPile : events.deck, random);
-    }
-    d.rng = {kind: 'sfc32', state: [Snapshot.word(random), Snapshot.word(random), Snapshot.word(random), Snapshot.word(random)]};
-    return new Snapshot(JSON.stringify(d));
-  }
-
-  /*
-   * Restores a simulation from this snapshot.
-   *
-   * The result is a game marked `simulation`, so it never saves or reaches the game cache. Its players' timers
-   * run on a frozen clock, so playing it leaves the timer state every game shares unchanged.
-   */
-  public restore(): Game {
-    const lastStopped = Timer.newInstance().serialize().lastStoppedAt;
-    const game = Game.deserialize(JSON.parse(this.json), {simulation: true});
-    const clock = new FrozenClock(lastStopped);
-    for (const player of game.players) {
-      player.timer = Timer.newInstance(clock);
-    }
-    return game;
-  }
-
-  /*
-   * Pools `deck`'s draw and discard piles with `hands`, shuffles, and deals every hand and pile back its old size.
-   *
-   * A seat is shown how big the discard pile is, never what is in it, so its cards are as unknown as the rest.
-   */
-  private static redeal<N extends string>(deck: SerializedDeck<N>, hands: ReadonlyArray<Array<N>>, random: Random): void {
-    const pool = [...deck.drawPile, ...deck.discardPile, ...hands.flat()];
-    Snapshot.shuffle(pool, random);
-    for (const hand of hands) {
-      hand.splice(0, hand.length, ...pool.splice(0, hand.length));
-    }
-    deck.discardPile = pool.splice(0, deck.discardPile.length);
-    deck.drawPile = pool;
-  }
-
-  private static shuffle<T>(list: Array<T>, random: Random): void {
-    for (let i = list.length - 1; i > 0; i--) {
-      const j = random.nextInt(i + 1);
-      [list[i], list[j]] = [list[j], list[i]];
-    }
-  }
-
-  private static word(random: Random): number {
-    return random.nextInt(4294967296);
-  }
-}
+export type Choice = 'turn' | 'detail' | 'buy' | 'draft' | 'opening' | 'plan';
 
 /* Settings for `Lookahead`. */
 export type SearchOptions = {
-  /* How many of the policy's answers to compare, best first. Passing is added when on offer. */
+  /* How many of the policy's answers to compare at an action, best first. Passing is added when on offer. */
   candidates: number;
+  /* How many of the policy's answers to compare for a detail, best first. */
+  details: number;
+  /* How many of the policy's openings to compare. The best one for every other plan is added. */
+  openings: number;
   /* Most re-dealt worlds to play each candidate in. */
   worlds: number;
-  /* Time allowed per decision, in ms. A simulation that would not finish in time is not started. */
+  /* Time allowed per decision, in ms. Worlds that would not finish in time are not started. */
   budgetMs: number;
   /* Most simulations per decision, whatever the time; 0 for no cap. */
   maxSimulations: number;
-  /* Search when at most this many global-parameter steps are left... */
+  /* Multipliers on the time and simulations for the choices that deserve more. */
+  patience: Partial<Record<Choice, number>>;
+  /* The choices to look ahead on. Without a judge only actions are, and only late in the game (see below). */
+  choices: ReadonlyArray<Choice>;
+  /* The plans to choose from at the start of every generation. The bot falls back on the first one. */
+  plans: ReadonlyArray<PlanName>;
+  /* Without a judge, search when at most this many global-parameter steps are left... */
   maxStepsLeft: number;
   /* ...or from this generation on. */
   minGeneration: number;
   /*
    * How far each simulation plays: -1 to the end of the game, otherwise until `horizon` generations after the
-   * current one are over. A game cut short is scored on its VP plus what each player could still gain in a last
-   * generation, as the end-game model sees it from that player's seat.
+   * current one are over. A game cut short is scored by the judge; without one, on its VP plus what each player could
+   * still gain in a last generation, as the end-game model sees it from that player's seat.
    */
   horizon: number;
-  /* How much better, in average final VP margin, a candidate must do than the policy's choice to replace it. */
-  minGain: number;
-  /* Standard errors, over paired worlds, by which that gain must clear zero. */
-  confidence: number;
-  /* Fewest fully played worlds before search may replace the policy's choice. */
-  minWorlds: number;
-  /* Extra score, in VP, for ending a simulation ahead (and the same taken off for ending behind). */
-  winBonus: number;
+  /* The same for choosing a plan, which takes longer to pay off. */
+  planHorizon: number;
+  /* Standard deviations of doubt by which a candidate must trail the best to be given up on. 0 for never. */
+  giveUp: number;
+  /* How much of a position's worth goes by the chance to win, 0 to 1. The rest goes by the VP margin. */
+  winShare: number;
+  /* What to expect of the candidates before simulating them. */
+  priors: Readonly<Record<Choice, Prior>>;
   /* Seeds the re-dealt worlds, so runs can be repeated. */
   seed: number;
 };
 
 export const DEFAULT_SEARCH_OPTIONS: Readonly<SearchOptions> = {
-  candidates: 3,
-  worlds: 12,
-  // Room for all of `maxSimulations` in a game with every expansion on.
+  candidates: 8,
+  details: 4,
+  openings: 8,
+  worlds: 64,
   budgetMs: 1000,
-  // About 250 ms in a standard game on a quiet machine at the default horizon, and twice that with every expansion on.
   maxSimulations: 24,
+  patience: {opening: 5, plan: 4},
+  choices: ['turn', 'detail', 'buy', 'draft', 'opening', 'plan'],
+  plans: PLAN_NAMES,
   maxStepsLeft: 12,
   minGeneration: 9,
   horizon: 0,
-  minGain: 1,
-  confidence: 1,
-  minWorlds: 2,
-  winBonus: 0,
+  planHorizon: 1,
+  giveUp: 1,
+  winShare: 0,
+  // Measured on a few hundred decisions, each played out in two dozen worlds.
+  priors: {
+    turn: {handicap: 0.8, spread: 1.8, noise: 1.2},
+    detail: {handicap: 0.5, spread: 1.1, noise: 1},
+    buy: {handicap: 0.6, spread: 1.5, noise: 1.2},
+    draft: {handicap: 0.6, spread: 1.7, noise: 1.8},
+    opening: {handicap: 3, spread: 3.5, noise: 3},
+    plan: {handicap: 0.2, spread: 0.9, noise: 2.2},
+  },
   seed: 1,
 };
 
-/* Running totals over every decision a `Lookahead` searched. */
-export type SearchStats = {
+/* Running totals over the decisions of one kind that a `Lookahead` searched. */
+export type ChoiceStats = {
   /* Decisions searched, including ones where nothing changed. */
   searched: number;
   /* Decisions where search replaced the policy's first answer. */
   changed: number;
+  simulations: number;
+  /* What the changes were expected to gain, in VP. */
+  gain: number;
+};
+
+/* Running totals over every decision a `Lookahead` searched. */
+export type SearchStats = Omit<ChoiceStats, 'gain'> & {
   /* Searches that threw and fell back to the policy's order. */
   errors: number;
-  simulations: number;
+  choices: Partial<Record<Choice, ChoiceStats>>;
+  /* Generations played toward each plan. */
+  plans: Partial<Record<PlanName, number>>;
   totalMs: number;
   worstMs: number;
   /*
@@ -181,27 +125,103 @@ export type SearchStats = {
 const ACTION_MENU_TITLES: ReadonlyArray<string> = ['Take your first action', 'Take your next action'];
 const PASS_TITLE = 'Pass for this generation';
 
-/* Upper bound on decisions in one playout, against a simulation that never ends. */
-const MAX_PLAYOUT_DECISIONS = 5000;
+/* The phases in which players take turns, one move at a time. */
+const TURN_PHASES: ReadonlyArray<Phase> = [Phase.PRELUDES, Phase.CEOS, Phase.ACTION];
+
+/* An action under way: the game as it stood at the action menu, and the player's answers since. */
+type Move = {readonly player: PlayerId, readonly before: Snapshot, readonly answers: Array<InputResponse>};
+
+/* Most games, or seats, that anything is remembered about at once. */
+const MAX_REMEMBERED = 1000;
+
+/* One decision being thought through: hands out worlds to play, and takes in what came of them. */
+class Trial {
+  public readonly contest: Contest;
+  public simulations = 0;
+  public abandoned = false;
+  private readonly started: number;
+  private readonly worlds: number;
+  private readonly budgetMs: number;
+  private readonly maxSimulations: number;
+  private next = 0;
+  /* The longest a simulation has taken so far, in ms. */
+  private pace = 0;
+
+  constructor(public readonly choice: Choice, public readonly problem: Problem, options: SearchOptions, private readonly now: () => number) {
+    const patience = options.patience[choice] ?? 1;
+    this.contest = new Contest(problem.lines.length, options.priors[choice], options.giveUp);
+    this.started = now();
+    this.worlds = options.worlds;
+    this.budgetMs = options.budgetMs * patience;
+    this.maxSimulations = options.maxSimulations * patience;
+  }
+
+  public get elapsedMs(): number {
+    return this.now() - this.started;
+  }
+
+  /* The next world to play and the lines to play in it, or undefined when there's no more to learn, or no time. */
+  public take(): {world: number, live: ReadonlyArray<number>} | undefined {
+    const live = this.contest.live;
+    if (this.abandoned || this.contest.settled || this.next >= this.worlds) {
+      return undefined;
+    }
+    if (this.maxSimulations > 0 && this.simulations + live.length > this.maxSimulations) {
+      return undefined;
+    }
+    const elapsed = this.elapsedMs;
+    if (elapsed >= this.budgetMs || elapsed + this.pace * live.length > this.budgetMs) {
+      return undefined;
+    }
+    this.simulations += live.length;
+    return {world: this.next++, live};
+  }
+
+  /* Takes in the results of a world with `count` lines that took `ms` to play. */
+  public give(results: WorldResults | Incomparable, count: number, ms: number): void {
+    this.pace = Math.max(this.pace, ms / count);
+    if (results === 'incomparable') {
+      this.abandoned = true;
+    } else {
+      this.contest.add(results);
+    }
+  }
+}
 
 /*
  * Lookahead for one bot brain.
  *
- * At an action-menu decision late in the game, plays the policy's top few answers forward to the end of the game in
- * several re-dealt worlds (the same worlds for every answer, so luck cancels) and moves the one that ends best to
- * the front. Everywhere else, and whenever nothing is clearly better, the policy's own order stands.
+ * At a decision, plays each candidate answer forward in several re-dealt worlds (the same worlds for every answer, so
+ * luck cancels) and moves the one that ends best to the front. Whenever nothing is clearly better, the policy's own
+ * order stands.
+ *
+ * With a `Judge` it looks ahead from the first choice of a two-player game to its last. At the start of every
+ * generation it also settles on a plan, by playing on toward each of them, and prices everything that generation with
+ * the plan in mind. Without a judge, or with more players, it only looks ahead for actions late in the game.
  */
 export class Lookahead {
   public readonly options: Readonly<SearchOptions>;
-  public readonly stats: SearchStats = {searched: 0, changed: 0, errors: 0, simulations: 0, totalMs: 0, worstMs: 0, changes: {}};
+  public readonly stats: SearchStats = {
+    searched: 0, changed: 0, errors: 0, simulations: 0, choices: {}, plans: {}, totalMs: 0, worstMs: 0, changes: {},
+  };
   private decisions = 0;
   private readonly loggedGames = new Set<string>();
+  private readonly playbook: Playbook;
+  private readonly simulator: Simulator;
+  /* The move under way in each game, by game id. */
+  private readonly moves = new Map<GameId, Move>();
+  /* The plan each seat follows, and the generation it was last thought over in. */
+  private readonly plans = new Map<PlayerId, {plan: PlanName, generation: number}>();
 
   constructor(
     public readonly policy: Policy,
     options: Partial<SearchOptions> = {},
-    private readonly now: () => number = () => performance.now()) {
+    private readonly judge?: Judge,
+    private readonly now: () => number = () => performance.now(),
+    private readonly crew?: Crew) {
     this.options = {...DEFAULT_SEARCH_OPTIONS, ...options};
+    this.playbook = new Playbook(policy);
+    this.simulator = new Simulator(this.playbook, judge, this.options.winShare);
   }
 
   /* Global-parameter steps left before Mars is terraformed. */
@@ -213,333 +233,393 @@ export class Lookahead {
   }
 
   /*
-   * Whether search may reorder `player`'s pending answer in `game`.
+   * The kind of choice `player` faces in `game`, or undefined when it isn't one to look ahead on.
    *
-   * Only the top of a turn qualifies: the action menu, with nothing left to resolve, in a game of two or more players
-   * that has reached the gate in `options`. A copy of the game is known to play on exactly like the original there.
+   * Apart from details, only choices between moves qualify, with nothing left to resolve. A copy of the game is known
+   * to play on exactly like the original there.
    */
-  public applies(game: IGame, player: IPlayer): boolean {
-    if (game.phase !== Phase.ACTION || game.activePlayer !== player || game.deferredActions.length > 0) {
-      return false;
-    }
-    if (game.players.length < 2 || game.gameOptions.automa === true) {
-      return false;
-    }
+  public static choice(game: IGame, player: IPlayer): Exclude<Choice, 'plan'> | undefined {
     const input = player.getWaitingFor();
-    if (!(input instanceof OrOptions) || !ACTION_MENU_TITLES.includes(titleText(input.title))) {
+    if (input === undefined || input.optional === true || game.gameOptions.automa === true || game.players.length < 2) {
+      return undefined;
+    }
+    if (TURN_PHASES.includes(game.phase) && game.activePlayer === player) {
+      if (Lookahead.startsMove(player)) {
+        return game.deferredActions.length === 0 ? 'turn' : undefined;
+      }
+      return 'detail';
+    }
+    if (game.deferredActions.length > 0) {
+      return undefined;
+    }
+    if (game.phase === Phase.DRAFTING && player.needsToDraft === true && input instanceof SelectCard && input.config.max === 1) {
+      return 'draft';
+    }
+    if (game.phase === Phase.RESEARCH) {
+      if (input instanceof SelectInitialCards) {
+        return 'opening';
+      }
+      if (input instanceof SelectCard && mentions(titleText(input.title), 'to buy')) {
+        return 'buy';
+      }
+    }
+    return undefined;
+  }
+
+  /* Whether `player` is choosing its next move, rather than how to go through with one: an action or a prelude to play. */
+  private static startsMove(player: IPlayer): boolean {
+    const input = player.getWaitingFor();
+    if (player.game.phase === Phase.PRELUDES) {
+      // Some preludes offer others to play. That's a detail of playing them.
+      return input instanceof SelectCard && input.cards === player.preludeCardsInHand;
+    }
+    return input instanceof OrOptions &&
+      (ACTION_MENU_TITLES.includes(titleText(input.title)) || mentions(titleText(input.options[0].title), 'take first action of'));
+  }
+
+  /* Whether search may reorder `player`'s pending answer in `game`. */
+  public applies(game: IGame, player: IPlayer): boolean {
+    const choice = Lookahead.choice(game, player);
+    if (choice === undefined || !this.options.choices.includes(choice)) {
       return false;
     }
-    return Lookahead.stepsLeft(game) <= this.options.maxStepsLeft || game.generation >= this.options.minGeneration;
+    if (choice === 'detail') {
+      return this.judges(game) && this.moves.get(game.id)?.player === player.id;
+    }
+    if (this.judges(game)) {
+      return true;
+    }
+    return choice === 'turn' && (Lookahead.stepsLeft(game) <= this.options.maxStepsLeft || game.generation >= this.options.minGeneration);
+  }
+
+  /* True when the judge has a say in this game. It only knows games of two. */
+  private judges(game: IGame): boolean {
+    return this.judge !== undefined && game.players.length === 2;
+  }
+
+  /* The plan `player` follows. */
+  public plan(player: IPlayer): PlanName {
+    return this.plans.get(player.id)?.plan ?? this.options.plans[0] ?? 'balanced';
   }
 
   /*
    * Reorders `answers`, the policy's answers for `player`'s pending input, best first.
    *
-   * Returns `answers` unchanged when search does not apply or fails; a failure is logged once per game.
+   * Returns them as the player's plan would have them when search does not apply or fails; a failure is logged once per
+   * game. Expects to be asked about every input of the seat, and the first answer to be played: that is how it knows
+   * the move under way.
    */
   public rank(game: IGame, player: IPlayer, answers: ReadonlyArray<InputResponse>): Array<InputResponse> {
-    if (!this.applies(game, player)) {
-      return [...answers];
-    }
-    try {
-      const run = this.search(game, player, answers);
-      for (let step = run.next(); ; step = run.next()) {
-        if (step.done === true) {
-          return step.value;
+    const thoughts = this.thoughts(game, player, answers);
+    let step = thoughts.next();
+    while (step.done !== true) {
+      const trial = step.value;
+      try {
+        for (let job = trial.take(); job !== undefined; job = trial.take()) {
+          const started = this.now();
+          const results = this.simulator.playAll(trial.problem, job.world, job.live);
+          trial.give(results, job.live.length, this.now() - started);
         }
+      } catch (e) {
+        this.failed(game, trial, e);
       }
-    } catch (e) {
-      return this.failed(game, e, answers);
+      step = thoughts.next();
     }
+    return step.value;
   }
 
-  /* Like `rank`, but lets the event loop run between simulations. */
+  /* Like `rank`, but has the crew play the worlds, or without one lets the event loop run between simulations. */
   public async rankAsync(game: IGame, player: IPlayer, answers: ReadonlyArray<InputResponse>): Promise<Array<InputResponse>> {
-    if (!this.applies(game, player)) {
+    const thoughts = this.thoughts(game, player, answers);
+    let step = thoughts.next();
+    while (step.done !== true) {
+      const trial = step.value;
+      const crew = this.crew;
+      const work = async () => {
+        for (let job = trial.take(); job !== undefined; job = trial.take()) {
+          const started = this.now();
+          const results = await (crew !== undefined && crew.size > 0 ? crew.play(trial.problem, job.world, job.live) : this.playSlowly(trial.problem, job.world, job.live));
+          trial.give(results, job.live.length, this.now() - started);
+        }
+      };
+      try {
+        await Promise.all(Array.from({length: Math.max(1, crew?.size ?? 1)}, work));
+      } catch (e) {
+        this.failed(game, trial, e);
+      }
+      step = thoughts.next();
+    }
+    return step.value;
+  }
+
+  /* Plays one world on this thread, with room for other work between simulations. */
+  private async playSlowly(problem: Problem, world: number, live: ReadonlyArray<number>): Promise<WorldResults | Incomparable> {
+    const run = this.simulator.playing(problem, world, live);
+    let step = run.next();
+    while (step.done !== true) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      step = run.next();
+    }
+    return step.value;
+  }
+
+  /*
+   * Thinks about `player`'s pending input. Yields each trial that has to be run on the way, and returns the answers to
+   * try, best first.
+   */
+  private* thoughts(game: IGame, player: IPlayer, answers: ReadonlyArray<InputResponse>): Generator<Trial, Array<InputResponse>, void> {
+    const move = this.moveBefore(game, player);
+    const applies = this.applies(game, player);
+    if (applies && this.isTimeToPlan(game, player)) {
+      const trial = this.trial(game, player, 'plan', this.planLines(player));
+      yield trial;
+      this.adopt(game, player, trial.problem.lines[this.conclude(trial)].plan);
+    }
+    let ranked = this.inPlan(player, answers);
+    if (applies) {
+      const lines = this.lines(player, ranked);
+      if (lines.length > 1) {
+        const trial = this.trial(game, player, Lookahead.choice(game, player) ?? 'turn', lines, move);
+        yield trial;
+        ranked = this.answered(game, player, ranked, trial);
+      }
+    }
+    this.remember(game, move, ranked[0]);
+    return ranked;
+  }
+
+  /* The answers to `player`'s pending input as its plan has them, followed by those in `answers` it doesn't think of. */
+  private inPlan(player: IPlayer, answers: ReadonlyArray<InputResponse>): Array<InputResponse> {
+    const policy = this.playbook.policy(this.plan(player));
+    if (policy === this.policy) {
       return [...answers];
     }
-    try {
-      const run = this.search(game, player, answers);
-      for (let step = run.next(); ; step = run.next()) {
-        if (step.done === true) {
-          return step.value;
-        }
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
-    } catch (e) {
-      return this.failed(game, e, answers);
+    const own = policy.respond(BotView.of(player));
+    const known = new Set(own.map((a) => JSON.stringify(a)));
+    return [...own, ...answers.filter((a) => !known.has(JSON.stringify(a)))];
+  }
+
+  // ---------- Plans ----------
+
+  /* True at the first choice of every generation that a copy of the game can be taken at, once the opening is made. */
+  private isTimeToPlan(game: IGame, player: IPlayer): boolean {
+    const choice = Lookahead.choice(game, player);
+    return this.judges(game) && this.options.choices.includes('plan') && this.options.plans.length > 1 &&
+      choice !== 'opening' && choice !== 'detail' && this.plans.get(player.id)?.generation !== game.generation;
+  }
+
+  /* The plan the seat has, then every other one. */
+  private planLines(player: IPlayer): Array<Line> {
+    const now = this.plan(player);
+    return [now, ...this.options.plans.filter((p) => p !== now)].map((plan) => ({plan}));
+  }
+
+  private adopt(game: IGame, player: IPlayer, plan: PlanName): void {
+    if (this.plans.size >= MAX_REMEMBERED) {
+      this.plans.clear();
+    }
+    this.plans.set(player.id, {plan, generation: game.generation});
+    this.stats.plans[plan] = (this.stats.plans[plan] ?? 0) + 1;
+  }
+
+  /* What `player` is trying to do, in words. */
+  public goal(player: IPlayer): string {
+    return PLANS[this.plan(player)].goal;
+  }
+
+  // ---------- Moves under way ----------
+
+  /* The move `player`'s next answer belongs to: a new one at the action menu, the one under way after that. */
+  private moveBefore(game: IGame, player: IPlayer): Move | undefined {
+    if (!this.judges(game) || !this.options.choices.includes('detail')) {
+      return undefined;
+    }
+    switch (Lookahead.choice(game, player)) {
+    case 'turn':
+      return {player: player.id, before: Snapshot.of(game), answers: []};
+    case 'detail': {
+      const move = this.moves.get(game.id);
+      return move?.player === player.id ? move : undefined;
+    }
+    default:
+      return undefined;
     }
   }
 
-  /* The answers worth comparing: the policy's first few, plus passing when on offer, without repeats. */
-  public candidates(player: IPlayer, answers: ReadonlyArray<InputResponse>): Array<InputResponse> {
-    const result: Array<InputResponse> = [];
+  private remember(game: IGame, move: Move | undefined, answer: InputResponse | undefined): void {
+    this.moves.delete(game.id);
+    if (move === undefined || answer === undefined) {
+      return;
+    }
+    if (this.moves.size >= MAX_REMEMBERED) {
+      this.moves.clear();
+    }
+    move.answers.push(answer);
+    this.moves.set(game.id, move);
+  }
+
+  // ---------- Candidates ----------
+
+  /*
+   * The lines worth comparing, the first of `answers` first.
+   *
+   * At an action: the first few answers, plus passing when on offer. For cards to buy: that purchase with each card on
+   * offer added or left out. In a draft: every card. For the opening: the first few, plus the best for every other
+   * plan. For a detail of an action: the first few.
+   */
+  public lines(player: IPlayer, answers: ReadonlyArray<InputResponse>): Array<Line> {
+    const plan = this.plan(player);
+    const lines: Array<Line> = [];
     const seen = new Set<string>();
-    const add = (answer: InputResponse) => {
+    const add = (answer: InputResponse | undefined, plan: PlanName) => {
       const key = JSON.stringify(answer);
-      if (!seen.has(key)) {
+      if (answer !== undefined && !seen.has(key)) {
         seen.add(key);
-        result.push(answer);
+        lines.push({answer, plan});
       }
     };
-    answers.slice(0, this.options.candidates).forEach(add);
     const input = player.getWaitingFor();
-    if (input instanceof OrOptions) {
-      const index = input.options.findIndex((o) => titleText(o.title) === PASS_TITLE);
-      if (index >= 0) {
-        add({type: 'or', index, response: {type: 'option'}});
+    switch (Lookahead.choice(player.game, player)) {
+    case 'turn':
+      answers.slice(0, this.options.candidates).forEach((a) => add(a, plan));
+      if (input instanceof OrOptions) {
+        const index = input.options.findIndex((o) => titleText(o.title) === PASS_TITLE);
+        add(index < 0 ? undefined : {type: 'or', index, response: {type: 'option'}}, plan);
       }
+      break;
+    case 'buy':
+    case 'draft':
+      add(answers[0], plan);
+      if (input instanceof SelectCard && answers[0]?.type === 'card') {
+        const cards: ReadonlyArray<ICard> = input.cards;
+        const names = cards.filter((_, i) => input.config.enabled?.[i] !== false).map((c) => c.name);
+        const chosen = answers[0].cards;
+        for (const name of names) {
+          const changed = input.config.max === 1 ? [name] : Lookahead.toggled(names, chosen, [name]);
+          if (changed.length >= input.config.min && changed.length <= input.config.max) {
+            add({type: 'card', cards: changed}, plan);
+          }
+        }
+      }
+      break;
+    case 'opening':
+      answers.slice(0, this.options.openings).forEach((a) => add(a, plan));
+      if (this.options.choices.includes('plan')) {
+        const view = BotView.of(player);
+        for (const other of this.options.plans) {
+          add(this.playbook.policy(other).respond(view)[0], other);
+        }
+      }
+      break;
+    case 'detail':
+      answers.slice(0, this.options.details).forEach((a) => add(a, plan));
+      break;
     }
-    return result;
+    return lines;
+  }
+
+  /* `chosen` with each of `changes` added if it's missing and left out if it isn't, in the order of `names`. */
+  private static toggled(names: ReadonlyArray<CardName>, chosen: ReadonlyArray<CardName>, changes: ReadonlyArray<CardName>): Array<CardName> {
+    return names.filter((name) => chosen.includes(name) !== changes.includes(name));
   }
 
   /* Names `answer` by the action-menu option it picks, for `SearchStats.changes`. */
-  private static describe(input: OrOptions, answer: InputResponse): string {
-    if (answer.type !== 'or') {
-      return answer.type;
+  private static describe(player: IPlayer, answer: InputResponse | undefined): string {
+    const input = player.getWaitingFor();
+    if (answer?.type === 'card') {
+      return `${answer.cards.length} card(s)`;
+    }
+    if (answer?.type !== 'or' || !(input instanceof OrOptions)) {
+      return answer?.type ?? 'nothing';
     }
     const option = input.options[answer.index];
     return option === undefined ? '?' : titleText(option.title).replace(/\d+/g, 'N');
   }
 
-  /*
-   * Searches one decision, yielding after every simulation. Returns the answers to try, best first.
-   *
-   * Throws if a simulation fails in a way that says nothing about the candidates.
-   */
-  public* search(game: IGame, player: IPlayer, answers: ReadonlyArray<InputResponse>): Generator<void, Array<InputResponse>, void> {
-    const started = this.now();
+  // ---------- Trials ----------
+
+  /* Sets up a comparison of `lines` at the decision `player` faces, which is a detail of `move` if that has answers. */
+  private trial(game: IGame, player: IPlayer, choice: Choice, lines: ReadonlyArray<Line>, move?: Move): Trial {
     this.decisions++;
-    const candidates = this.candidates(player, answers);
-    if (candidates.length < 2) {
-      return [...answers];
+    const since = move?.answers ?? [];
+    const problem: Problem = {
+      before: (move?.before ?? Snapshot.of(game)).toString(),
+      seat: player.id,
+      since: [...since],
+      prompt: since.length === 0 ? undefined : Simulator.prompt(player),
+      lines,
+      horizon: choice === 'plan' ? this.options.planHorizon : this.options.horizon,
+      seed: [this.options.seed, this.decisions, game.generation],
+    };
+    return new Trial(choice, problem, this.options, this.now);
+  }
+
+  /* Books a finished trial. Returns the line that won, or the first when it was abandoned. */
+  private conclude(trial: Trial): number {
+    const chosen = trial.abandoned ? 0 : trial.contest.winner();
+    const totals = this.stats.choices[trial.choice] ??= {searched: 0, changed: 0, simulations: 0, gain: 0};
+    for (const stats of [this.stats, totals]) {
+      stats.searched++;
+      stats.simulations += trial.simulations;
+      stats.changed += chosen === 0 ? 0 : 1;
     }
-    const base = Snapshot.of(game);
-    const random = StrongRandom.newInstance([this.options.seed, this.decisions, game.generation, 0x9e3779b9]);
-    // scores[c][w]: candidate c's result in world w. Only fully played worlds are kept.
-    const scores: Array<Array<number>> = candidates.map(() => []);
-    const playable = candidates.map(() => true);
-    let simulations = 0;
-    let worlds = 0;
-    let simMs = 0;
-    search: for (let w = 0; w < this.options.worlds; w++) {
-      const world = base.rerandomised(player.id, random);
-      const results: Array<number> = [];
-      for (let c = 0; c < candidates.length; c++) {
-        if (!playable[c]) {
-          continue;
-        }
-        const elapsed = this.now() - started;
-        const perSimulation = simulations === 0 ? 0 : simMs / simulations;
-        const capped = this.options.maxSimulations > 0 && simulations >= this.options.maxSimulations;
-        if (capped || elapsed + perSimulation > this.options.budgetMs) {
-          break search;
-        }
-        const simStarted = this.now();
-        const sim = world.restore();
-        const simPlayer = sim.getPlayerById(player.id);
-        let accepted = true;
-        try {
-          simPlayer.process(candidates[c]);
-        } catch {
-          // The game rejects this answer; so would the real one.
-          accepted = false;
-        }
-        if (accepted) {
-          const margin = this.simulate(sim, player.id);
-          results[c] = margin + this.options.winBonus * Math.sign(margin);
-        } else {
-          playable[c] = false;
-        }
-        simulations++;
-        simMs += this.now() - simStarted;
-        yield;
-      }
-      for (let c = 0; c < candidates.length; c++) {
-        if (playable[c]) {
-          scores[c].push(results[c]);
-        }
-      }
-      worlds++;
-      if (this.settled(scores, playable, worlds)) {
-        break;
-      }
-    }
-    const chosen = this.choose(scores, playable, worlds);
-    const ms = this.now() - started;
-    this.stats.searched++;
-    this.stats.simulations += simulations;
+    totals.gain += chosen === 0 ? 0 : trial.contest.lead(chosen).mean;
+    const ms = trial.elapsedMs;
     this.stats.totalMs += ms;
     this.stats.worstMs = Math.max(this.stats.worstMs, ms);
+    return chosen;
+  }
+
+  /* Books the finished trial of `player`'s pending answer, and puts what it chose at the front of `answers`. */
+  private answered(game: IGame, player: IPlayer, answers: ReadonlyArray<InputResponse>, trial: Trial): Array<InputResponse> {
+    const chosen = this.conclude(trial);
+    const {lines} = trial.problem;
+    if (trial.choice === 'opening') {
+      this.adopt(game, player, lines[chosen].plan);
+    }
     if (chosen === 0) {
       return [...answers];
     }
-    this.stats.changed++;
+    const left = new EndGame(BotView.of(player)).generationsLeft();
+    const change = `${Lookahead.describe(player, lines[0].answer)} -> ${Lookahead.describe(player, lines[chosen].answer)}, ${left} gen left`;
+    this.stats.changes[change] = (this.stats.changes[change] ?? 0) + 1;
+    const best = [lines[chosen].answer].filter((a) => a !== undefined);
+    if (trial.choice === 'buy') {
+      best.unshift(...this.purchase(player, trial));
+    }
+    const keys = new Set(best.map((a) => JSON.stringify(a)));
+    return [...best, ...answers.filter((a) => !keys.has(JSON.stringify(a)))];
+  }
+
+  /* The bot's purchase with every change made that did better than it by itself. */
+  private purchase(player: IPlayer, trial: Trial): Array<InputResponse> {
     const input = player.getWaitingFor();
-    if (input instanceof OrOptions) {
-      const left = new EndGame(Server.getPlayerModel(player)).generationsLeft();
-      const change = `${Lookahead.describe(input, candidates[0])} -> ${Lookahead.describe(input, candidates[chosen])}, ${left} gen left`;
-      this.stats.changes[change] = (this.stats.changes[change] ?? 0) + 1;
+    const [first, ...others] = trial.problem.lines;
+    if (!(input instanceof SelectCard) || first.answer?.type !== 'card') {
+      return [];
     }
-    const best = candidates[chosen];
-    const key = JSON.stringify(best);
-    return [best, ...answers.filter((a) => JSON.stringify(a) !== key)];
-  }
-
-  /*
-   * Plays `game` on with `policy` in every seat, to its end or until `until` holds before an answer.
-   *
-   * Throws if a seat finds no answer the game accepts, or the game does not end.
-   */
-  public static playOut(game: IGame, policy: Policy, until: (game: IGame) => boolean = () => false): void {
-    const owes = (p: IPlayer) => {
-      const input = p.getWaitingFor();
-      return input !== undefined && input.optional !== true;
-    };
-    let decisions = 0;
-    // Same order as the arena: everyone who owes an answer, in seat order, then look again.
-    while (game.phase !== Phase.END) {
-      const waiting = game.players.filter(owes);
-      if (waiting.length === 0) {
-        throw new Error(`Simulation stalled (phase ${game.phase}, generation ${game.generation})`);
+    const cards: ReadonlyArray<ICard> = input.cards;
+    const chosen = first.answer.cards;
+    const changes: Array<CardName> = [];
+    others.forEach(({answer}, i) => {
+      if (answer?.type === 'card' && trial.contest.lead(i + 1).mean > 0) {
+        changes.push(...cards.map((c) => c.name).filter((name) => answer.cards.includes(name) !== chosen.includes(name)));
       }
-      for (const player of waiting) {
-        if (!owes(player)) {
-          continue;
-        }
-        if (until(game)) {
-          return;
-        }
-        Lookahead.answer(player, policy);
-        decisions++;
-      }
-      if (decisions > MAX_PLAYOUT_DECISIONS) {
-        throw new Error('Simulation ran too long');
-      }
-    }
+    });
+    const bought = Lookahead.toggled(cards.map((c) => c.name), chosen, changes);
+    return bought.length < input.config.min || bought.length > input.config.max ? [] : [{type: 'card', cards: bought}];
   }
 
-  /* Plays `sim` on as far as `horizon` says and returns where `playerId` stands. */
-  private simulate(sim: IGame, playerId: PlayerId): number {
-    const horizon = this.options.horizon;
-    if (horizon < 0) {
-      Lookahead.playOut(sim, this.policy);
-      return Lookahead.score(sim, playerId);
-    }
-    const last = sim.generation + horizon;
-    Lookahead.playOut(sim, this.policy, (g) => g.generation > last);
-    return sim.phase === Phase.END ? Lookahead.score(sim, playerId) : Lookahead.estimate(sim, playerId);
-  }
-
-  /*
-   * Standing of `playerId` in an unfinished game: VP margin over the best opponent, counting for each player the VP
-   * it could still gain in a last generation from what it holds, as the end-game model sees it from its own seat.
-   */
-  public static estimate(game: IGame, playerId: PlayerId): number {
-    const outlook = (p: IPlayer) => p.getVictoryPoints().total + new EndGame(Server.getPlayerModel(p)).lastGenerationGain();
-    const me = game.getPlayerById(playerId);
-    const mine = outlook(me);
-    const theirs = game.players.filter((p) => p !== me).map(outlook);
-    return theirs.length === 0 ? mine : mine - Math.max(...theirs);
-  }
-
-  /*
-   * Final standing of `playerId` in a finished game: VP margin over the best opponent.
-   *
-   * VP ties are broken on M€ as the game does, by a term too small to outweigh one VP.
-   */
-  public static score(game: IGame, playerId: PlayerId): number {
-    const me = game.getPlayerById(playerId);
-    const mine = {vp: me.getVictoryPoints().total, mc: me.megaCredits};
-    let best: {vp: number, mc: number} | undefined;
-    for (const p of game.players) {
-      if (p === me) {
-        continue;
-      }
-      const theirs = {vp: p.getVictoryPoints().total, mc: p.megaCredits};
-      if (best === undefined || theirs.vp > best.vp || (theirs.vp === best.vp && theirs.mc > best.mc)) {
-        best = theirs;
-      }
-    }
-    if (best === undefined) {
-      return mine.vp;
-    }
-    return mine.vp - best.vp + (mine.mc - best.mc) / 1000;
-  }
-
-  /*
-   * Gives `player` an answer from `policy` that the game accepts, asking again after any rejection.
-   *
-   * Throws if the game accepts none.
-   */
-  private static answer(player: IPlayer, policy: Policy): void {
-    try {
-      Responder.respond(player, policy);
-    } catch (e) {
-      throw new Error(`Simulated ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-
-  /* True when one candidate is clearly ahead of every other, or none differ at all. */
-  private settled(scores: ReadonlyArray<ReadonlyArray<number>>, playable: ReadonlyArray<boolean>, worlds: number): boolean {
-    const live = scores.map((_, c) => c).filter((c) => playable[c]);
-    if (live.length < 2) {
-      return true;
-    }
-    if (worlds >= 2 && live.every((c) => scores[c].every((s, w) => s === scores[live[0]][w]))) {
-      return true;
-    }
-    if (worlds < 3) {
-      return false;
-    }
-    const leader = live.reduce((a, b) => Lookahead.mean(scores[b]) > Lookahead.mean(scores[a]) ? b : a);
-    return live.every((c) => c === leader || Lookahead.pairedLowerBound(scores[leader], scores[c], 2) > 0);
-  }
-
-  /* Index of the candidate to play: the best average, if it clearly beats the policy's choice (index 0), else 0. */
-  private choose(scores: ReadonlyArray<ReadonlyArray<number>>, playable: ReadonlyArray<boolean>, worlds: number): number {
-    if (worlds < Math.max(2, this.options.minWorlds) || !playable[0]) {
-      return 0;
-    }
-    let best = 0;
-    for (let c = 1; c < scores.length; c++) {
-      if (playable[c] && Lookahead.mean(scores[c]) > Lookahead.mean(scores[best])) {
-        best = c;
-      }
-    }
-    if (best === 0) {
-      return 0;
-    }
-    const gain = Lookahead.mean(scores[best]) - Lookahead.mean(scores[0]);
-    return gain >= this.options.minGain && Lookahead.pairedLowerBound(scores[best], scores[0], this.options.confidence) > 0 ? best : 0;
-  }
-
-  private static mean(xs: ReadonlyArray<number>): number {
-    return xs.length === 0 ? -Infinity : xs.reduce((s, x) => s + x, 0) / xs.length;
-  }
-
-  /* Mean of `a - b` over paired worlds, minus `z` standard errors. */
-  private static pairedLowerBound(a: ReadonlyArray<number>, b: ReadonlyArray<number>, z: number): number {
-    const diffs = a.map((x, i) => x - b[i]);
-    const n = diffs.length;
-    const mean = Lookahead.mean(diffs);
-    if (n < 2) {
-      return mean;
-    }
-    const variance = diffs.reduce((s, d) => s + (d - mean) ** 2, 0) / (n - 1);
-    return mean - z * Math.sqrt(variance / n);
-  }
-
-  private failed(game: IGame, error: unknown, answers: ReadonlyArray<InputResponse>): Array<InputResponse> {
+  private failed(game: IGame, trial: Trial, error: unknown): void {
+    trial.abandoned = true;
     this.stats.errors++;
     if (!this.loggedGames.has(game.id)) {
-      if (this.loggedGames.size >= 1000) {
+      if (this.loggedGames.size >= MAX_REMEMBERED) {
         this.loggedGames.clear();
       }
       this.loggedGames.add(game.id);
       console.error(`Bot search failed in game ${game.id}; using the policy's own order`, error);
     }
-    return [...answers];
   }
 }
 

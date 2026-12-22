@@ -18,6 +18,9 @@ export type PayWith = {
   spireScience?: number;
 };
 
+/* What a player can pay with. */
+export type Purse = Pick<PublicPlayerModel, 'megacredits' | 'heat' | 'steel' | 'titanium' | 'steelValue' | 'titaniumValue'>;
+
 /*
  * Builds a payment covering `cost`, spending the specialised resources first (card resources, steel, titanium),
  * then M€, then heat. Returns undefined when the player can't cover it.
@@ -25,7 +28,7 @@ export type PayWith = {
  * `reserve` is M€ the payment must leave in hand, for a charge that comes after it (the Reds' tax). Heat that pays
  * like M€ may stand in for a reserve M€ can't keep; otherwise a reserve larger than the player's M€ means no payment.
  */
-export function buildPayment(cost: number, payWith: PayWith, me: PublicPlayerModel, reserve = 0): Payment | undefined {
+export function buildPayment(cost: number, payWith: PayWith, me: Purse, reserve = 0): Payment | undefined {
   const payment: Payment = {...Payment.EMPTY};
   let covered = 0;
   let megacredits = me.megacredits - reserve;

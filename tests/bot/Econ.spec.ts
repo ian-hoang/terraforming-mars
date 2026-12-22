@@ -106,6 +106,8 @@ describe('Econ', () => {
 
     expect(e.gensLeft).eq(0);
     expect(e.cardValue(info(CardName.UNDERGROUND_DETONATIONS))).lt(1);
+    // Lessons are about the game before that.
+    expect(e.lesson(CardName.UNDERGROUND_DETONATIONS)).eq(0);
   });
 
   it('lets the fair-price guess fade as the game ends', () => {

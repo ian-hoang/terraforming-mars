@@ -7,12 +7,13 @@ import {IGame} from '@/server/IGame';
 import {IPlayer} from '@/server/IPlayer';
 import {Policy, SmartPolicy} from '@/server/bot/policy';
 import {Lookahead} from '@/server/bot/search';
+import {Simulator} from '@/server/bot/simulator';
 
 /* A bot game played by the policy in both seats up to the bot's first turn that `lookahead` would search. */
 function botTurnToSearch(lookahead: Lookahead): {game: IGame, bot: IPlayer} {
   const {game} = createBotGame(parseBotGameRequest({expansions: {prelude: true}}));
   const bot = game.players.find((p) => p.isBot)!;
-  Lookahead.playOut(game, new SmartPolicy(), (g) => g.activePlayer === bot && lookahead.applies(g, bot));
+  Simulator.playOut(game, new SmartPolicy(), (g) => g.activePlayer === bot && lookahead.applies(g, bot));
   expect(lookahead.applies(game, bot)).is.true;
   return {game, bot};
 }
@@ -74,7 +75,7 @@ describe('BotDriver', () => {
   });
 
   it('looks ahead when search is on', async () => {
-    const lookahead = new Lookahead(new SmartPolicy(), {worlds: 2, budgetMs: 5000, horizon: 0});
+    const lookahead = new Lookahead(new SmartPolicy(), {candidates: 2, worlds: 2, budgetMs: 5000, horizon: 0});
     const {game, bot} = botTurnToSearch(lookahead);
     const input = bot.getWaitingFor();
     BotDriver.search = lookahead;
@@ -88,7 +89,7 @@ describe('BotDriver', () => {
   });
 
   it('plays nothing when the game was replaced while the bot was thinking', async () => {
-    const lookahead = new Lookahead(new SmartPolicy(), {worlds: 1, budgetMs: 5000, horizon: 0});
+    const lookahead = new Lookahead(new SmartPolicy(), {candidates: 2, worlds: 1, budgetMs: 5000, horizon: 0});
     const {game, bot} = botTurnToSearch(lookahead);
     const input = bot.getWaitingFor();
     BotDriver.search = lookahead;

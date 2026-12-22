@@ -2,11 +2,16 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {DEFAULT_PARAMS, Params} from '@/server/bot/econ';
 
+/* True when the script being run is bot/<name>.ts, or a bundle of it whose file name starts the same. */
+export function isScript(name: string): boolean {
+  return path.basename(process.argv[1] ?? '').startsWith(name);
+}
+
 /* Where the tuner saves its best strategy knobs. */
 export const TUNED_PARAMS_FILE = path.join(__dirname, 'tuned-params.json');
 
-/* Knob overrides: an inline spec like "vpEarly=5,buyThreshold=1", or explicit values by knob name. */
-export type ParamSpec = string | Readonly<Record<string, number>>;
+/* Knob overrides: an inline spec like "vpEarly=5,buyThreshold=1", or explicit values by knob name (lessons included). */
+export type ParamSpec = string | Readonly<Record<string, unknown>>;
 
 /*
  * Knobs saved in bot/tuned-params.json, or an empty object when there is no such file.
@@ -30,13 +35,17 @@ export function readTunedParams(): Partial<Params> {
 /* Copies `base` with `spec` applied. Throws on a knob `base` doesn't have, or a value that isn't a finite number. */
 export function withParams<P extends object>(base: Readonly<P>, spec?: ParamSpec): P {
   const result: Record<string, unknown> = {...base};
-  const overrides: Array<[string, number]> = typeof spec === 'string' ?
+  const overrides: Array<[string, unknown]> = typeof spec === 'string' ?
     spec.split(',').filter((pair) => pair.trim() !== '').map((pair) => {
       const [key, value] = pair.split('=');
       return [key.trim(), value === undefined || value.trim() === '' ? NaN : Number(value)];
     }) :
     Object.entries(spec ?? {});
   for (const [key, value] of overrides) {
+    if (key === 'lessons' && typeof value === 'object') {
+      result[key] = value;
+      continue;
+    }
     if (typeof result[key] !== 'number') {
       throw new Error(`Unknown param ${key}. Known: ${Object.keys(base).join(', ')}`);
     }

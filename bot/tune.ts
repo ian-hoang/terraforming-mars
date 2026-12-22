@@ -12,7 +12,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import {DEFAULT_PARAMS, Params} from '@/server/bot/econ';
+import {DEFAULT_PARAMS, Knob, Params} from '@/server/bot/econ';
 import {ArenaPool, DealResult, Flags, GAME_FLAGS, IntervalKind, MatchSummary, percent, PolicySpec} from './arena';
 import {loadParams, TUNED_PARAMS_FILE} from './params';
 
@@ -76,7 +76,7 @@ const USAGE = `Usage: npx tsx bot/tune.ts [flags]
   Starts from DEFAULT_PARAMS plus bot/tuned-params.json if present. Exits 1 if any game failed.`;
 
 /* The step table for this brain: steps for the knobs DEFAULT_PARAMS has, generic steps for knobs it lacks a step for. */
-function stepsFor(knobs: ReadonlyArray<string> | undefined): Array<[keyof Params, Step]> {
+function stepsFor(knobs: ReadonlyArray<string> | undefined): Array<[Knob, Step]> {
   const params: Readonly<Record<string, unknown>> = DEFAULT_PARAMS;
   const skipped = Object.keys(STEPS).filter((key) => !(key in params));
   if (skipped.length > 0) {
@@ -90,8 +90,8 @@ function stepsFor(knobs: ReadonlyArray<string> | undefined): Array<[keyof Params
       throw new Error(`${knob} is an on/off switch. Compare it in the arena: --a default --a-params ${knob}=0 --b default`);
     }
   }
-  const steps: Array<[keyof Params, Step]> = [];
-  for (const key of Object.keys(DEFAULT_PARAMS) as Array<keyof Params>) {
+  const steps: Array<[Knob, Step]> = [];
+  for (const key of Object.keys(DEFAULT_PARAMS) as Array<Knob>) {
     if (typeof DEFAULT_PARAMS[key] !== 'number' || SWITCHES.includes(key) || (knobs !== undefined && !knobs.includes(key))) {
       continue;
     }
@@ -155,7 +155,7 @@ async function main(): Promise<number> {
   const started = Date.now();
 
   /* Plays `challenger` against `champion` on fresh seeds; true when the challenger clears the bar. */
-  const test = async (key: keyof Params, challenger: Params): Promise<boolean> => {
+  const test = async (key: Knob, challenger: Params): Promise<boolean> => {
     const seeds = Array.from({length: deals}, (_, i) => seed + i);
     seed += deals;
     const a: PolicySpec = {kind: 'default', params: challenger};
