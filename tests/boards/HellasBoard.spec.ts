@@ -109,6 +109,17 @@ describe('HellasBoard', () => {
     expect(availableSpacesOnLand.map(toID)).to.include(SpaceName.HELLAS_OCEAN_TILE);
   });
 
+  it('Removes Hellas bonus ocean space if player can pay for the card with steel, but not for the space', () => {
+    const canAffordOptions = {cost: 4, steel: true};
+    player.steel = 10;
+
+    player.megaCredits = 5;
+    expect(board.getAvailableSpacesOnLand(player, canAffordOptions).map(toID)).to.not.include(SpaceName.HELLAS_OCEAN_TILE);
+
+    player.megaCredits = 6;
+    expect(board.getAvailableSpacesOnLand(player, canAffordOptions).map(toID)).to.include(SpaceName.HELLAS_OCEAN_TILE);
+  });
+
   it('Calculate costs for Hellas ocean space with other costs (e.g. ares)', () => {
     // Cannot afford
     const oceanSpace = board.getSpaceOrThrow(SpaceName.HELLAS_OCEAN_TILE);

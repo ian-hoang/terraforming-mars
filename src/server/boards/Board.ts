@@ -199,6 +199,11 @@ export abstract class Board {
       if (afford === false) {
         return false;
       }
+      // Steel, titanium and the like can pay for the card, but not for the space.
+      const spaceCost = plan.cost - (canAffordOptions?.cost ?? 0);
+      if (player.canAfford({cost: spaceCost, tr: plan.tr, reserveUnits: plan.reserveUnits}) === false) {
+        return false;
+      }
     }
     return AresHandler.canPayProduction(player, additionalCosts.production);
   }
