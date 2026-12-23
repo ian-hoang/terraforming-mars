@@ -77,6 +77,8 @@ export class Snapshot {
    * shuffled and the game's random generator gets a fresh state. The hand of `seat`, and everything public, stay
    * exactly as they are.
    *
+   * The same `random` gives the same copy whatever the hidden cards really are.
+   *
    * With `depth`, the project deck keeps only that many cards at either end of its draw pile, and no discards. A
    * simulation too short to draw them all can't tell, and is restored much faster.
    */
@@ -93,6 +95,7 @@ export class Snapshot {
       if (d.phase === Phase.DRAFTING) {
         Snapshot.unpick(d, seat);
       }
+      others.forEach((p) => Snapshot.forgetOpening(p));
       Snapshot.redeal(d.projectDeck, others.flatMap((p) => [...Snapshot.slots(p.cardsInHand), ...Snapshot.hiddenDraft(d, p)]), random);
       Snapshot.redeal(d.preludeDeck, others.flatMap((p) => Snapshot.slots(p.preludeCardsInHand)), random);
       Snapshot.redeal(d.ceoDeck, others.flatMap((p) => Snapshot.slots(p.ceoCardsInHand)), random);
@@ -155,6 +158,14 @@ export class Snapshot {
     p.cardsInHand = [];
   }
 
+  /* Drops what a player was dealt at the start. No rule reads it after the opening. */
+  private static forgetOpening(p: SerializedPlayer): void {
+    p.dealtCorporationCards = [];
+    p.dealtPreludeCards = [];
+    p.dealtCeoCards = [];
+    p.dealtProjectCards = [];
+  }
+
   /* Takes back the picks opponents of `seat` have made in the draft round it is still choosing in. */
   private static unpick(d: SerializedGame, seat: PlayerId): void {
     const me = d.players.find((p) => p.id === seat);
@@ -164,6 +175,8 @@ export class Snapshot {
     for (const p of d.players) {
       if (p.id !== seat && p.needsToDraft === false) {
         p.draftHand.push(...p.draftedCards.splice(me.draftedCards.length));
+        // The last card would be the one it picked.
+        p.draftHand.sort();
         p.needsToDraft = true;
       }
     }
@@ -209,7 +222,9 @@ export class Snapshot {
     deck.drawPile = pool;
   }
 
+  /* Puts `list` in a random order that doesn't depend on the order it was in. */
   private static shuffle<T>(list: Array<T>, random: Random): void {
+    list.sort();
     for (let i = list.length - 1; i > 0; i--) {
       const j = random.nextInt(i + 1);
       [list[i], list[j]] = [list[j], list[i]];

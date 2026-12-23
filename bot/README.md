@@ -14,6 +14,10 @@ watch its moves land; set `BOT_DELAY_MS` to change that. Bot seats are saved wit
 after a server restart. If the game rejects one of its moves, the bot looks at the table again and answers from
 there (`Responder.ts`), so a rejected move can't freeze your game.
 
+It plays by your rules: its answers go through the same checks as yours, and it only knows what its seat may know. One
+test plays whole games and fails on any answer the game's screens would not let you give (`Legality.spec.ts`). Another
+checks that hidden cards leave no trace in the copies of the game it thinks in (`Snapshot.spec.ts`).
+
 The built-in bot thinks ahead at every choice (see [Lookahead](#lookahead)), on as many threads as the machine can
 spare. Settings, all environment variables of the server:
 

@@ -107,6 +107,43 @@ describe('Snapshot', () => {
     expect(dealt.map((w) => w.theirs.draftedCards[1])).deep.eq(dealt.map(() => second));
   });
 
+  it('has no trace of which card the opponent just drafted', () => {
+    playUntil((g) => g.phase === Phase.DRAFTING && g.draftRound === 2);
+    const snapshot = Snapshot.of(game);
+
+    const dealt = human.draftHand.map((card) => {
+      game = snapshot.restore();
+      game.getPlayerById(human.id).process({type: 'card', cards: [card.name]});
+      return worlds(1);
+    });
+
+    expect(dealt).has.length(3);
+    expect(kinds(dealt)).eq(1);
+  });
+
+  for (const run of [
+    {phase: Phase.DRAFTING, generation: 2},
+    {phase: Phase.RESEARCH, generation: 2},
+    {phase: Phase.ACTION, generation: 1},
+    {phase: Phase.ACTION, generation: 2},
+  ] as const) {
+    it('deals the same worlds whatever the opponent holds ' + JSON.stringify(run), () => {
+      playUntil((g) => g.phase === run.phase && g.generation === run.generation);
+      const dealt = worlds();
+
+      const {drawPile} = game.projectDeck;
+      const held = human.cardsInHand.length;
+      drawPile.push(...human.cardsInHand.splice(0));
+      human.cardsInHand.push(...drawPile.splice(0, held));
+      human.dealtProjectCards = drawPile.slice(0, 10);
+      game.preludeDeck.drawPile.reverse();
+      game.corporationDeck.drawPile.reverse();
+
+      expect(held).is.greaterThan(0);
+      expect(worlds()).deep.eq(dealt);
+    });
+  }
+
   for (const run of [
     {opponent: 'still choosing', done: false},
     {opponent: 'done', done: true},

@@ -74,7 +74,15 @@ function publicPart(d: SerializedGame, botId: string): string {
     preludeDeck: {drawPile: d.preludeDeck.drawPile.length, discardPile: d.preludeDeck.discardPile.length},
     ceoDeck: {drawPile: d.ceoDeck.drawPile.length, discardPile: d.ceoDeck.discardPile.length},
     corporationDeck: {...d.corporationDeck, drawPile: [...d.corporationDeck.drawPile].sort()},
-    players: d.players.map((p) => p.id === botId ? p : {...p, cardsInHand: p.cardsInHand.length, preludeCardsInHand: p.preludeCardsInHand.length}),
+    players: d.players.map((p) => p.id === botId ? p : {
+      ...p,
+      cardsInHand: p.cardsInHand.length,
+      preludeCardsInHand: p.preludeCardsInHand.length,
+      dealtCorporationCards: undefined,
+      dealtPreludeCards: undefined,
+      dealtCeoCards: undefined,
+      dealtProjectCards: undefined,
+    }),
   });
 }
 
