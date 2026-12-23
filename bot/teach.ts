@@ -11,6 +11,10 @@
  * What the judge says and the bot doesn't, on average, is the lesson. The first two go to lessons.json, the last to
  * book.json.
  *
+ * About cards from the expansions the judge itself has a lot to learn: it met them in few games. So every third opening
+ * has some of the expansions in it and is played to the end, asking the judge along the way, to see what it missed. That
+ * goes to blindspots.json.
+ *
  *   npx tsx bot/teach.ts --games 400 --jobs 4
  *   npx tsx bot/teach.ts --help
  *
@@ -21,6 +25,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {CardName} from '@/common/cards/CardName';
 import {CardType} from '@/common/cards/CardType';
+import {DEFAULT_EXPANSIONS, Expansion} from '@/common/cards/GameModule';
 import {Phase} from '@/common/Phase';
 import {InputResponse} from '@/common/inputs/InputResponse';
 import {SelectCardModel} from '@/common/models/PlayerInputModel';
@@ -31,7 +36,8 @@ import {IProjectCard} from '@/server/cards/IProjectCard';
 import {newCard} from '@/server/createCard';
 import {cardInfo} from '@/server/bot/cards';
 import {DEFAULT_PARAMS, Econ, Lesson, LESSON_SPAN, Params} from '@/server/bot/econ';
-import {Judge} from '@/server/bot/judge';
+import {BLIND_SPAN, Judge} from '@/server/bot/judge';
+import networks from '@/server/bot/judge.json';
 import {Policy, SmartPolicy} from '@/server/bot/policy';
 import {Position} from '@/server/bot/position';
 import {Lookahead} from '@/server/bot/search';
@@ -41,7 +47,7 @@ import {mentions, titleText} from '@/server/bot/text';
 import {BotView} from '@/server/bot/view';
 import {Flags, newDeal} from './arena';
 import {isScript} from './params';
-import {setup} from './record';
+import {ADDED_EXPANSIONS, setup} from './record';
 
 /* Share of the cards in the game asked about at each stop for `hold`, and of the turns stopped at for `play`. */
 const HOLD_SHARE = 0.35;
@@ -52,8 +58,23 @@ const PLAY_MOVES = 14;
 /* How far the bot's price for a move goes in the judge's eyes: what looks 1 M€ better to one is this to the other. */
 const PLAY_SCALE = 0.68;
 
+/* M€ it takes to keep a card in the opening. */
+const CARD_PRICE = 3;
+
 /* M€ handed to a seat to see what the judge makes of money. */
 const GIFT = 6;
+
+/* Chance of each expansion to be in a game that tries openings with expansions. */
+const EXPANSION_SHARE = 0.6;
+
+/*
+ * Doubt about what the judge misses: a card has to be in play in many games before much is made of it.
+ *
+ * It is what luck does to the end of a game over what the judge may miss about a card, squared. A corporation or prelude
+ * is there from the start and may do anything, and most project cards do what others do.
+ */
+const PICK_DOUBT = 200;
+const CARD_DOUBT = 1500;
 
 /* Fewest opinions on a thing for a lesson about it. */
 const FEWEST = 25;
@@ -67,10 +88,33 @@ type Opinion = {name: string, stop: number, left: number, gain: number, price: n
 /* What the judge makes of 1 M€, in VP, with some generations left. */
 type Money = {left: number, worth: number};
 
-/* How an opening did: what one seat took (+1) and the other did (-1), and the lead of the first in VP. */
-type Opening = {took: Record<string, number>, lead: number};
+/*
+ * How an opening did: what one seat took (+1) and the other did (-1), the lead of the first in VP as the judge saw it,
+ * whether there were expansions in the game, and the generations left.
+ */
+type Opening = {took: Record<string, number>, lead: number, expanded: boolean, left: number};
 
-type Findings = {hold: Array<Opinion>, play: Array<Opinion>, money: Array<Money>, openings: Array<Opening>, openingMoney: Array<Money>};
+/*
+ * What the judge missed at some moment of a game: how much more one seat won by in the end than the judge thought, in VP.
+ *
+ * `cards` has every card in play, by how many times `BLIND_SPAN` generations were left: + for that seat's, - for the other's.
+ */
+type Miss = {cards: Record<string, number>, missed: number};
+
+/* What came of some mixture of causes: how much there was of each, by name. */
+type Effect = {causes: Record<string, number>, effect: number};
+
+/* The opening book, in M€ by name. */
+type Book = Record<'corporations' | 'preludes' | 'cards', Record<string, number>>;
+
+type Findings = {
+  hold: Array<Opinion>,
+  play: Array<Opinion>,
+  money: Array<Money>,
+  openings: Array<Opening>,
+  openingMoney: Array<Money>,
+  misses: Array<Miss>,
+};
 
 type Job = {worker: number, jobs: number, games: number, openings: number, seed: number, mix: number};
 
@@ -79,16 +123,18 @@ const OWN: Params = {...DEFAULT_PARAMS, lessons: {}};
 
 /* Asks the judge about positions from games between bots. */
 class Interview {
-  public readonly findings: Findings = {hold: [], play: [], money: [], openings: [], openingMoney: []};
+  public readonly findings: Findings = {hold: [], play: [], money: [], openings: [], openingMoney: [], misses: []};
   private readonly judge = Judge.standard();
+  /* The judge without what this script found out before. */
+  private readonly untaught = new Judge(networks);
   private readonly policy = new SmartPolicy();
   private readonly unlearned = new SmartPolicy(OWN);
   private stops = 0;
 
   constructor(private readonly rng: () => number) {}
 
-  private margin(game: IGame, seat: IPlayer): number {
-    return Simulator.verdict(this.judge, game, seat.id).margin;
+  private margin(game: IGame, seat: IPlayer, judge = this.judge): number {
+    return Simulator.verdict(judge, game, seat.id).margin;
   }
 
   /* What 1 M€ more is worth to `seat`, in VP. */
@@ -161,8 +207,8 @@ class Interview {
     }
   }
 
-  /* Has both seats open at random and play one generation. */
-  public opening(seed: number): void {
+  /* Has both seats open at random and play one generation. With `expanded`, adds some expansions and plays to the end. */
+  public opening(seed: number, expanded: boolean): void {
     const took: Record<string, number> = {};
     const seats: Array<string> = [];
     const chance: Policy = {
@@ -185,12 +231,43 @@ class Interview {
         return [{type: 'initialCards', responses}, ...answers];
       },
     };
-    const {game, players} = newDeal([chance, chance], seed, setup(this.rng, 0));
+    const options = setup(this.rng, 0);
+    const expansions: Record<Expansion, boolean> = {...DEFAULT_EXPANSIONS, ...options.expansions};
+    if (expanded) {
+      ADDED_EXPANSIONS.forEach((e) => expansions[e] = this.rng() < EXPANSION_SHARE);
+    }
+    const {game, players} = newDeal([chance, chance], seed, {...options, expansions});
     Simulator.playOut(game, chance, (g) => g.generation > 1);
     const first = players.find((p) => p.color === seats[0]) ?? players[0];
-    const lead = this.margin(game, first);
-    this.findings.openings.push({took, lead});
-    this.findings.openingMoney.push({left: 9, worth: this.moneyFor(game, first, lead)});
+    const lead = this.margin(game, first, this.untaught);
+    const {gensLeft: left} = new Econ(BotView.of(first), DEFAULT_PARAMS);
+    this.findings.openings.push({took, lead, expanded, left});
+    this.findings.openingMoney.push({left: 9, worth: this.moneyFor(game, first)});
+    if (expanded) {
+      this.askToTheEnd(game, first);
+    }
+  }
+
+  /* Plays `game` to its end, asking the judge about `seat` after every generation, and notes what it missed. */
+  private askToTheEnd(game: IGame, seat: IPlayer): void {
+    const asked: Array<{cards: Record<string, number>, margin: number}> = [];
+    let generation = 1;
+    Simulator.playOut(game, this.policy, () => {
+      if (game.generation > generation) {
+        generation = game.generation;
+        const span = new Econ(BotView.of(seat), DEFAULT_PARAMS).gensLeft / BLIND_SPAN;
+        const cards: Record<string, number> = {};
+        for (const player of game.players) {
+          for (const {name} of player.tableau.asArray()) {
+            cards[name] = (cards[name] ?? 0) + (player === seat ? span : -span);
+          }
+        }
+        asked.push({cards, margin: this.margin(game, seat, this.untaught)});
+      }
+      return false;
+    });
+    const lead = Simulator.score(game, seat.id);
+    asked.forEach(({cards, margin}) => this.findings.misses.push({cards, missed: lead - margin}));
   }
 
   /* A random corporation, random preludes, or a random half of the project cards. */
@@ -291,36 +368,72 @@ class Lessons {
     return lessons;
   }
 
-  /* What each opening pick is worth in M€: a corporation or prelude against the average one, a card before its price. */
-  public static book(findings: Findings): Record<'corporations' | 'preludes' | 'cards', Record<string, number>> {
-    const names = [...new Set(findings.openings.flatMap((o) => Object.keys(o.took)))].sort();
+  /* What the judge misses about the cards in play that only games with expansions have, in VP. See `BlindSpots`. */
+  public static blindSpots(findings: Findings): Record<string, number> {
+    const known = new Set(findings.openings.filter((o) => !o.expanded).flatMap((o) => Object.keys(o.took)));
+    const news = findings.misses.map(({cards, missed}): Effect => ({
+      causes: Object.fromEntries(Object.entries(cards).filter(([name]) => !known.has(name))),
+      effect: missed,
+    }));
+    return Object.fromEntries(this.effects(news, (name) => this.shelf(name) === 'cards' ? CARD_DOUBT : PICK_DOUBT));
+  }
+
+  /*
+   * What each opening pick is worth in M€: a corporation or prelude against the average one, a card before its price.
+   *
+   * Goes by the openings without expansions where it can. What only expansions have comes from the openings with them, with
+   * what the judge missed about it, put on the same scale by the picks that both kinds of opening have.
+   */
+  public static book(findings: Findings, blindSpots: Readonly<Record<string, number>>): Book {
+    const money = average(findings.openingMoney.map((m) => m.worth));
+    const [plain, expanded] = [false, true].map((e) => findings.openings.filter((o) => o.expanded === e))
+      .map((openings) => this.effects(openings.map(({took, lead}) => ({causes: took, effect: lead})), () => 2));
+    const span = average(findings.openings.filter((o) => o.expanded).map((o) => o.left)) / BLIND_SPAN;
+    for (const [name, missed] of Object.entries(blindSpots)) {
+      if (expanded.has(name) && this.shelf(name) !== 'cards') {
+        expanded.set(name, (expanded.get(name) ?? 0) + missed * span);
+      }
+    }
+    const book: Book = {corporations: {}, preludes: {}, cards: {}};
+    for (const kind of ['corporations', 'preludes', 'cards'] as const) {
+      const names = [...new Set([...plain.keys(), ...expanded.keys()])].filter((name) => this.shelf(name) === kind).sort();
+      const shift = average(names.map((name) => [plain.get(name), expanded.get(name)])
+        .map(([a, b]) => (a === undefined || b === undefined ? undefined : a - b))
+        .filter((x) => x !== undefined));
+      const worth = names.map((name) => (plain.get(name) ?? shift + (expanded.get(name) ?? 0)) / money);
+      const level = kind === 'cards' ? -CARD_PRICE : average(worth);
+      names.forEach((name, i) => book[kind][name] = worth[i] - level);
+    }
+    return book;
+  }
+
+  /* The part of the opening book that `name` goes in. */
+  private static shelf(name: string): keyof Book {
+    const type = cardInfo(name as CardName)?.type;
+    return type === CardType.CORPORATION ? 'corporations' : type === CardType.PRELUDE ? 'preludes' : 'cards';
+  }
+
+  /*
+   * What each cause does by itself, given what came of many mixtures of them.
+   *
+   * `doubt` is how many cases it takes to believe half of what is seen of a cause.
+   */
+  private static effects(cases: ReadonlyArray<Effect>, doubt: (name: string) => number): Map<string, number> {
+    const names = [...new Set(cases.flatMap(({causes}) => Object.keys(causes)))];
     const index = new Map(names.map((name, i) => [name, i]));
     const size = names.length;
-    const normal = Array.from({length: size}, (_, i) => Array.from({length: size + 1}, (_, j) => (i === j ? 2 : 0)));
-    for (const {took, lead} of findings.openings) {
-      const entries = Object.entries(took).filter(([, sign]) => sign !== 0).map(([name, sign]): [number, number] => [index.get(name) ?? 0, sign]);
+    const normal = names.map((name, i) => Array.from({length: size + 1}, (_, j) => (i === j ? doubt(name) : 0)));
+    for (const {causes, effect} of cases) {
+      const entries = Object.entries(causes).filter(([, amount]) => amount !== 0).map(([name, amount]): [number, number] => [index.get(name) ?? 0, amount]);
       for (const [i, a] of entries) {
         for (const [j, b] of entries) {
           normal[i][j] += a * b;
         }
-        normal[i][size] += a * lead;
+        normal[i][size] += a * effect;
       }
     }
-    const worth = solve(normal);
-    const money = average(findings.openingMoney.map((m) => m.worth));
-    const book: Record<'corporations' | 'preludes' | 'cards', Record<string, number>> = {corporations: {}, preludes: {}, cards: {}};
-    names.forEach((name, i) => {
-      const type = cardInfo(name)?.type;
-      const kind = type === CardType.CORPORATION ? 'corporations' : type === CardType.PRELUDE ? 'preludes' : 'cards';
-      book[kind][name] = worth[i] / money + (kind === 'cards' ? 3 : 0);
-    });
-    for (const kind of ['corporations', 'preludes'] as const) {
-      const mean = average(Object.values(book[kind]));
-      for (const name of Object.keys(book[kind])) {
-        book[kind][name] -= mean;
-      }
-    }
-    return book;
+    const effects = solve(normal);
+    return new Map(names.map((name, i) => [name, effects[i]]));
   }
 }
 
@@ -367,8 +480,8 @@ function work(job: Job): void {
   for (let i = job.worker; i < job.games; i += job.jobs) {
     interview.game(job.seed + i, job.mix);
   }
-  for (let i = job.worker; i < job.openings; i += job.jobs) {
-    interview.opening(job.seed + job.games + i);
+  for (let i = job.worker, n = 0; i < job.openings; i += job.jobs, n++) {
+    interview.opening(job.seed + job.games + i, n % 3 === 2);
   }
   process.send?.(interview.findings, undefined, undefined, () => process.disconnect?.());
 }
@@ -376,11 +489,12 @@ function work(job: Job): void {
 const USAGE = `Usage: npx tsx bot/teach.ts [flags]
 
   --games N      games to ask about cards and moves in (default 400)
-  --openings N   openings to try (default 40000); 0 to leave the opening book alone
+  --openings N   openings to try, a third of them with expansions and played to the end (default 40000); 0 to leave the
+                 opening book and the judge's blind spots alone
   --jobs K       worker processes (default 1)
   --seed S       first game's seed (default 1)
   --mix P        share of games on other boards and with other expansions (default 0.25)
-  --out DIR      where to write lessons.json and book.json (default src/server/bot)`;
+  --out DIR      where to write lessons.json, book.json and blindspots.json (default src/server/bot)`;
 
 async function main(): Promise<void> {
   if (process.argv.includes('--help')) {
@@ -390,7 +504,7 @@ async function main(): Promise<void> {
   const flags = new Flags(process.argv.slice(2), ['games', 'openings', 'jobs', 'seed', 'mix', 'out']);
   const jobs = flags.number('jobs', 1);
   const out = path.resolve(flags.string('out', BRAIN));
-  const all: Findings = {hold: [], play: [], money: [], openings: [], openingMoney: []};
+  const all: Findings = {hold: [], play: [], money: [], openings: [], openingMoney: [], misses: []};
   await Promise.all(Array.from({length: jobs}, (_, worker) => new Promise<void>((resolve, reject) => {
     const job: Job = {
       worker, jobs,
@@ -407,7 +521,7 @@ async function main(): Promise<void> {
     child.on('message', (found: Findings) => {
       // Stops are numbered per worker.
       const renumbered = found.play.map((o) => ({...o, stop: o.stop * jobs + worker}));
-      for (const [mine, theirs] of [[all.hold, found.hold], [all.play, renumbered], [all.money, found.money], [all.openings, found.openings], [all.openingMoney, found.openingMoney]] as Array<[Array<unknown>, Array<unknown>]>) {
+      for (const [mine, theirs] of [[all.hold, found.hold], [all.play, renumbered], [all.money, found.money], [all.openings, found.openings], [all.openingMoney, found.openingMoney], [all.misses, found.misses]] as Array<[Array<unknown>, Array<unknown>]>) {
         theirs.forEach((x) => mine.push(x));
       }
     });
@@ -423,7 +537,9 @@ async function main(): Promise<void> {
     console.log(`${all.hold.length} opinions on cards in hand, ${all.play.length} on moves: ${Object.keys(lessons).length} lessons`);
   }
   if (all.openings.length > 0) {
-    save(path.join(out, 'book.json'), Lessons.book(all));
+    const blindSpots = Lessons.blindSpots(all);
+    save(path.join(out, 'blindspots.json'), blindSpots);
+    save(path.join(out, 'book.json'), Lessons.book(all, blindSpots));
     console.log(`${all.openings.length} openings`);
   }
 }

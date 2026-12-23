@@ -1,12 +1,18 @@
 import {expect} from 'chai';
 import {CardName} from '@/common/cards/CardName';
+import * as constants from '@/common/constants';
+import blindSpots from '@/server/bot/blindspots.json';
 import {Judge} from '@/server/bot/judge';
+import networks from '@/server/bot/judge.json';
 import {Position} from '@/server/bot/position';
 import {Simulator} from '@/server/bot/simulator';
 import {BotView} from '@/server/bot/view';
+import {ALL_MODULE_MANIFESTS} from '@/server/cards/AllManifests';
+import {Teractor} from '@/server/cards/corporation/Teractor';
 import {newProjectCard} from '@/server/createCard';
 import {IGame} from '@/server/IGame';
 import {testGame} from '../TestGame';
+import {setOxygenLevel, setTemperature} from '../TestingUtils';
 import {TestPlayer} from '../TestPlayer';
 
 describe('Judge', () => {
@@ -39,6 +45,32 @@ describe('Judge', () => {
     expect(after.margin).greaterThan(before.margin + 3);
     expect(after.win).greaterThan(before.win);
     expect(Simulator.verdict(Judge.standard(), game, opponent.id).margin).closeTo(-after.margin, 1e-3);
+  });
+
+  it('makes up for its blind spots, the more so the more game there is left', () => {
+    const judge = new Judge(networks, {[CardName.TERACTOR]: -10});
+    const missed = () => judge.assess(position(player)).margin - new Judge(networks).assess(position(player)).margin;
+
+    expect(missed()).eq(0);
+    player.playedCards.push(new Teractor());
+    const early = missed();
+    expect(judge.assess(position(player)).win).lessThan(new Judge(networks).assess(position(player)).win);
+    setTemperature(game, constants.MAX_TEMPERATURE);
+    setOxygenLevel(game, constants.MAX_OXYGEN_LEVEL);
+    const late = missed();
+    opponent.playedCards.push(new Teractor());
+
+    expect(early).lessThan(late);
+    expect(late).lessThan(0);
+    expect(missed()).eq(0);
+  });
+
+  it('has no blind spots in games without expansions', () => {
+    const familiar = ALL_MODULE_MANIFESTS.filter((m) => ['base', 'corpera', 'prelude'].includes(m.module))
+      .flatMap((m) => [m.corporationCards, m.preludeCards, m.projectCards].flatMap((cards) => Object.keys(cards)));
+
+    expect(Object.keys(blindSpots)).is.not.empty;
+    expect(Object.keys(blindSpots).filter((name) => familiar.includes(name))).is.empty;
   });
 
   it('sees nothing of the opponent\'s hand but its size', () => {

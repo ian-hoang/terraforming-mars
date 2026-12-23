@@ -82,7 +82,7 @@ On top of the single-move valuations:
 - **Openings, buying and drafting** (`picks.ts`). It values each corporation together with each pair of preludes
   and the cards it would keep, as one package. In the draft it also counts what the card it passes on is worth
   to you. In 2-player games the opening leans on an opening book (`book.ts`): what every corporation, prelude and
-  opening card of the base game, Corporate Era and Prelude turned out to be worth over 24,000 games.
+  opening card of the official expansions turned out to be worth over tens of thousands of openings.
 - **Turmoil** (`politics.ts`): it works out who will be chairman and which party rules next generation, sends
   delegates where one more flips that, and prices the Reds tax. When it pays for a card under the Reds it keeps
   the M€ for the tax, bonus steps included. **Colonies** (`colonies.ts`): it values a trade by what the colony
@@ -105,6 +105,13 @@ Rules of thumb only go so far, so the bot also learned from its own games. That 
    but rough. So the judge is asked what every card is worth in hand and on the table in hundreds of games, and where it
    disagrees with the bot's prices on average, the difference becomes a lesson. The same goes for the opening
    book. Then back to step 1 with the better bot.
+4. **Check the judge** (`bot/teach.ts`, `blindspots.json`). The judge met most cards from the expansions in few games,
+   and some of them do things that don't show on the table: Polyphemos pays more for every card, and Preservation Program
+   loses you a TR every generation. It took both for bargains, and was off by 7 and 12 points. So 6,000 games with
+   expansions were played to the end, and what the judge gets wrong about a card on average is added to its opinion from
+   then on. On games it hadn't seen, that opinion now accounts for 28% of the final lead early on instead of 23%, and for
+   45% instead of 42% in generations 4 and 5. In games it shows less: most of the gain with expansions comes from the
+   opening book.
 
 ### Lookahead
 
@@ -138,6 +145,9 @@ get the same cards and the same luck). 2 players, Tharsis, Corporate Era + Prelu
 | The same with Venus, Colonies, Turmoil, Prelude 2 and promo cards | 68% | 63 to 73 | 15 points |
 | The full bot vs the plain one, with the same five expansions (16 games) | 94% | 72 to 99 | 46 points |
 | The last version vs the first one in `bot/baseline/` | 96% and up | | 38 points |
+| The plain bot with the expansions in its opening book vs without (500 games, each expansion on in 60% of the deals) | 55% | 51 to 60 | 3 points |
+| The same with the judge's blind spots corrected too, for a bot that only looks ahead in the opening (292 games) | 56% | 50 to 61 | 3 points |
+| The same for the full bot, thinking less than usual (46 games) | 54% | 40 to 68 | 5 points |
 
 The full bot also won 7 of 8 games against the plain one on Hellas and 5 of 8 without the draft. That's too few games to
 say more than that it works there.
@@ -309,7 +319,7 @@ npx tsx bot/arena.ts --games 100 --a default --b baseline --expansions venus,col
 npx tsx bot/arena.ts --help
 ```
 
-And this is one lap of learning. It takes an hour or two on 4 cores, most of it playing games:
+And this is one lap of learning. It takes two or three hours on 4 cores, most of it playing games:
 
 ```bash
 npx tsx bot/record.ts --games 40000 --jobs 4 --out local/positions
@@ -319,7 +329,8 @@ npx tsx bot/teach.ts --games 400 --openings 30000 --jobs 4 --out local/taught
 npx tsx bot/arena.ts --games 300 --a default --a-lessons local/taught/lessons.json --b default --seed 900000 --jobs 4
 ```
 
-If the new lessons win, copy them and the new opening book from `local/taught` to `src/server/bot/`.
+A third of the openings have expansions in them and are played to the end, which takes most of the teaching time. If the
+new lessons win, copy them, the new opening book and the blind spots from `local/taught` to `src/server/bot/`.
 
 More games make a better judge, and a better judge makes a better bot in every way. Three things to know:
 
@@ -360,7 +371,7 @@ Files: the bot's brain lives in `src/server/bot/`.
   `colonies.ts`, `territory.ts` (map play, switched off).
 - Thinking ahead: `search.ts` (what to look ahead on), `plans.ts` (goals), `simulator.ts` (plays options out),
   `contest.ts` (picks the winner), `snapshot.ts` (copies and re-deals games), `position.ts` and `judge.ts` with
-  `judge.json` (who is winning), `ThreadCrew.ts` and `crewWorker.ts` (threads).
+  `judge.json` (who is winning) and `blindspots.json` (what that misses), `ThreadCrew.ts` and `crewWorker.ts` (threads).
 - The rest: `view.ts` (what a seat sees), `board.ts` (map adjacency), `payment.ts`, `cards.ts` (static card data),
   `Responder.ts` (answers a prompt, and again when the game rejects a move), and `BotDriver.ts` (plays bot seats on
   the server).
@@ -383,13 +394,12 @@ The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, create
 - Lookahead guesses your hand as random draws, which are weaker than the cards you chose to keep, and expects you to play
   like the plain bot.
 - The judge has seen few games with expansions: 1 in 8, each with some of them on, and none with the fan expansions.
-  Looking ahead helps a lot there all the same (see above), but it could help more.
+  What it gets wrong about single cards is corrected, but not what it doesn't know about how they work together.
 - A choice that depends on cards just drawn, like which of four to keep, is made without looking ahead.
 - It still loses about 1 in 12 awards it pays for.
-- Venus, Prelude 2 and promo cards are valued by the general rules and the lessons; there's no logic specific to them, and
-  the opening book has no entries for expansion corporations, preludes or cards. It does pay with the resources they add
-  (Dirigibles floaters, graphene, Kuiper Cooperative asteroids, Spire science). Games with all five expansions run long
-  (14 generations).
+- Venus, Prelude 2 and promo cards are valued by the general rules, the lessons and the opening book; there's no logic
+  specific to them. It does pay with the resources they add (Dirigibles floaters, graphene, Kuiper Cooperative asteroids,
+  Spire science). Games with all five expansions run long (14 generations).
 - Blue-card actions that raise a global parameter (Ironworks, Venus Magnetizer) aren't counted as steps when it
   plans to end the game or to keep it going.
 - Solo and 3+ player games work, but the game clock, the endings and the tuning are built for 2 players.

@@ -9,7 +9,6 @@
  */
 import {ChildProcess, fork} from 'child_process';
 import * as fs from 'fs';
-import * as path from 'path';
 import {Database} from '@/server/database/Database';
 import {IDatabase} from '@/server/database/IDatabase';
 import {SerializedGame} from '@/server/SerializedGame';
@@ -201,7 +200,7 @@ export function makePolicy(spec: PolicySpec, label: string, seed: number): Polic
     return new SearchPolicy(new Lookahead(new SmartPolicy(loadParams(spec.params), label), {seed, budgetMs: Infinity, ...spec.search}), label);
   case 'judge':
     return new SearchPolicy(
-      new Lookahead(new SmartPolicy(loadParams(spec.params), label), {seed, budgetMs: Infinity, ...spec.search}, loadJudge(spec.judge ?? JUDGE_FILE)),
+      new Lookahead(new SmartPolicy(loadParams(spec.params), label), {seed, budgetMs: Infinity, ...spec.search}, spec.judge === undefined ? Judge.standard() : loadJudge(spec.judge)),
       label);
   }
 }
@@ -437,9 +436,6 @@ function zScore(confidence: number): number {
 
 /* How an interval is computed. wilson: over games, as if independent. paired: over deals, from their spread. */
 export type IntervalKind = 'wilson' | 'paired';
-
-/* Where bot/train.py saves the judge the bot plays with. */
-const JUDGE_FILE = path.join(__dirname, '../src/server/bot/judge.json');
 
 /* A's results over a set of deals. Deals where any game failed are left out of every number but `failures`. */
 export class MatchSummary {

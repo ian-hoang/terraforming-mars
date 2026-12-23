@@ -1,6 +1,8 @@
 import {CardName} from '@/common/cards/CardName';
+import {sum} from '@/common/utils/utils';
 import {DEFAULT_PARAMS, Params} from './econ';
 import {Position} from './position';
+import blindSpots from './blindspots.json';
 import standard from './judge.json';
 
 /* A table of numbers, row by row: base64 of little-endian 16-bit whole numbers, and what to multiply them by. */
@@ -38,6 +40,14 @@ export type SavedJudge = {
   members: ReadonlyArray<SavedNetwork>;
 };
 
+/*
+ * What the networks miss about cards in play, in VP by card, with `BLIND_SPAN` generations to go.
+ *
+ * Some cards from the expansions do things that don't show in a position, and the networks met them in too few games to
+ * find out. What they miss was measured by bot/teach.ts, by playing thousands of games to the end.
+ */
+export type BlindSpots = Readonly<Partial<Record<CardName, number>>>;
+
 /* How a seat is expected to finish. */
 export type Verdict = {
   /* Final VP minus the opponent's. */
@@ -48,6 +58,12 @@ export type Verdict = {
 
 /* Farthest from its average, in standard deviations, that a number may count. The same limit as in training. */
 const LIMIT = 6;
+
+/* Generations left at which a blind spot counts in full. It counts for less as there is less game left to play. */
+export const BLIND_SPAN = 10;
+
+/* How much a VP more of margin adds to the log odds of winning while most of the game is still to come. */
+const ODDS_PER_VP = 0.12;
 
 /* The bytes in `packed`, at the start of a buffer of their own. */
 function bytes(packed: string): ArrayBuffer {
@@ -132,12 +148,14 @@ export class Judge {
   private readonly mean: Float32Array;
   private readonly scale: Float32Array;
   private readonly networks: ReadonlyArray<Network>;
+  /* Where the numbers of a position say how many generations are left. */
+  private readonly clock: number;
 
   private static trained: Judge | undefined;
 
   /* The judge the bot plays with. */
   public static standard(): Judge {
-    this.trained ??= new Judge(standard);
+    this.trained ??= new Judge(standard, blindSpots);
     return this.trained;
   }
 
@@ -146,12 +164,13 @@ export class Judge {
     return this.saved.cards;
   }
 
-  constructor(private readonly saved: SavedJudge) {
+  constructor(private readonly saved: SavedJudge, private readonly blindSpots: BlindSpots = {}) {
     this.prices = {...DEFAULT_PARAMS, ...saved.prices};
     this.index = new Map(saved.cards.map((name, i) => [name, i]));
     this.mean = new Float32Array(bytes(saved.mean));
     this.scale = new Float32Array(bytes(saved.scale));
     this.networks = saved.members.map((m) => new Network(m, saved.print));
+    this.clock = saved.numbers.indexOf('generations left');
   }
 
   /* Judges `position` for the seat it is seen from. Throws if the judge was trained on another kind of position. */
@@ -163,14 +182,21 @@ export class Judge {
     const scaled = Float32Array.from(position.numbers, (value, i) =>
       Math.max(-LIMIT, Math.min(LIMIT, (value - this.mean[i]) * this.scale[i])));
     const cards = [position.mine, position.theirs, position.hand].map((names) => this.rows(names));
-    let margin = 0;
+    const missed = this.missed(position);
+    let margin = missed;
     let win = 0;
     for (const network of this.networks) {
       const [m, w] = network.score(scaled, cards);
       margin += m * marginScale / this.networks.length;
-      win += 1 / (1 + Math.exp(-w)) / this.networks.length;
+      win += 1 / (1 + Math.exp(-w - missed * ODDS_PER_VP)) / this.networks.length;
     }
     return {margin, win};
+  }
+
+  /* VP the networks are known to miss about the cards in play in `position`. */
+  private missed({numbers, mine, theirs}: Pick<Position, 'numbers' | 'mine' | 'theirs'>): number {
+    const [ours, others] = [mine, theirs].map((cards) => sum(cards.map((name) => this.blindSpots[name] ?? 0)));
+    return (ours - others) * (numbers[this.clock] ?? 0) / BLIND_SPAN;
   }
 
   /* The rows of the cards in `names`. Cards the judge never met are left out. */

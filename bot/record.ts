@@ -281,6 +281,9 @@ export class Watcher {
   }
 }
 
+/* The expansions a game may have on top of the play-vs-bot screen's default. */
+export const ADDED_EXPANSIONS: ReadonlyArray<Expansion> = ['prelude2', 'venus', 'colonies', 'turmoil', 'promo'];
+
 /* The setup of game `seed`: mostly the play-vs-bot screen's default, sometimes another board or more expansions. */
 export function setup(rng: Rng, mix: number): Partial<GameOptions> {
   const expansions: Partial<Record<Expansion, boolean>> = {...DEFAULT_EXPANSIONS, corpera: true, prelude: true};
@@ -289,7 +292,7 @@ export function setup(rng: Rng, mix: number): Partial<GameOptions> {
   if (rng() < mix) {
     boardName = [BoardName.THARSIS, BoardName.HELLAS, BoardName.ELYSIUM][Math.floor(rng() * 3)];
     draftVariant = rng() < 0.8;
-    for (const e of ['prelude2', 'venus', 'colonies', 'turmoil', 'promo'] as const) {
+    for (const e of ADDED_EXPANSIONS) {
       expansions[e] = rng() < 0.35;
     }
     expansions.prelude = rng() < 0.85;
