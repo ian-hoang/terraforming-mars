@@ -283,6 +283,20 @@ And these, tried on the way to the judge:
 | Score positions by the chance to win instead of the lead | the same |
 | Sort the options with short simulations first, then think longer about the best few | only better with under a second to think |
 
+And these, tried on the finished bot:
+
+| Idea | Result |
+| --- | --- |
+| Work out what the opponent drafted (3 of its 4 cards) and look ahead with those in its hand | 22 of 39 games, 0 ± 2 points |
+| Look ahead with the kind of cards players hold on to in the opponent's hand | 3 of 11 games |
+| Make every free move before passing | 18 of 36 games, 0 ± 3 points |
+| Think 5 times as long over openings, draft picks and purchases | 0.0 ± 0.1 points per purchase, and it hardly changes the rest |
+| Look at fewer options when there is little time to think | no better: only more simulations help |
+| Train the judge on 3,000 more games | no better on games it hadn't seen |
+| Train the judge on 1,300 games with expansions | worse: it learns them by heart. Correcting it card by card is what worked |
+| Correct the judge card by card without expansions too | no better: it has no blind spots there |
+| Look for holes with 64 scripted plans, from city spam to terraforming rushes | the best one lost to the plain bot by 4 points a game |
+
 ## Let an AI agent play it
 
 Matches between bots can't show a mistake that every version of the bot makes. So anyone who can type can take a seat: an
@@ -391,7 +405,7 @@ The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, create
 
 ## Known weaknesses
 
-- It has never been measured against people, and a bot that learns from its own games overfits to beating itself: AI
+- It has hardly been measured against people, and a bot that learns from its own games overfits to beating itself: AI
   agents beat it (see above).
 - It used to put off milestones it had completed, because lookahead talked it out of claiming them. Now lookahead stays
   out of that choice and the bot claims at once. That is not measured yet: matches between bots can't show it, since
