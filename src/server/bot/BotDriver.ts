@@ -13,10 +13,12 @@ import {ThreadCrew} from './ThreadCrew';
 import {BotView} from './view';
 
 /*
- * How the bot looks ahead against a person. There is time to look at more options, and more patiently, than in matches
- * between bots. After this many simulations more thinking hardly helps, however fast the machine is.
+ * How the bot looks ahead against a person. There is more time to think than in matches between bots.
+ *
+ * The time goes to its turns, where thinking longer pays. It drops hopeless options early, so most turns take much less
+ * than they may. After this many simulations more thinking hardly helps, however fast the machine is.
  */
-const LIVE_OPTIONS: Partial<SearchOptions> = {candidates: 16, details: 6, openings: 12, giveUp: 2, maxSimulations: 400};
+const LIVE_OPTIONS: Partial<SearchOptions> = {openings: 12, maxSimulations: 400, patience: {opening: 4, plan: 2, turn: 3}};
 
 /**
  * Plays every seat marked `isBot`.

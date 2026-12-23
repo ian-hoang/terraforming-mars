@@ -19,13 +19,14 @@ spare. Settings, all environment variables of the server:
 
 | Variable | What it does |
 | --- | --- |
-| `BOT_SEARCH_MS` | Most thinking time per decision, in ms (default 2000). It often needs less. The opening gets 4 times as much, and settling on a plan twice |
+| `BOT_SEARCH_MS` | Most thinking time per decision, in ms (default 2000). It often needs less. The opening gets 4 times as much, a turn 3 times, and settling on a plan twice |
 | `BOT_THREADS` | Threads to think on. By default one less than the machine has cores, up to 8, at 100 to 150 MB each. 0 thinks on the server's own thread |
 | `BOT_SEARCH=0` | No thinking ahead: an instant, weaker opponent |
 | `BOT_EXPLAIN=1` | Prints what the bot is up to in the server's console, whenever it changes its plan. Don't peek mid-game |
 
-On 4 cores you wait 2 seconds for a typical move, and 3 to 4 minutes over a whole game. With all expansions on there is
-much more to choose from, and it adds up to about 11 minutes. Set `BOT_SEARCH_MS` to 1000 if that's too long.
+Most choices take about a second and a hard turn up to 6, which adds up to 3 to 4 minutes over a whole game. With all
+expansions on there is much more to choose from, and it adds up to about 11 minutes. On a small server it takes longer.
+Set `BOT_SEARCH_MS` to 1000 if that's too long.
 
 ### Or: put the bot in any seat from a terminal
 
@@ -148,12 +149,18 @@ get the same cards and the same luck). 2 players, Tharsis, Corporate Era + Prelu
 | The plain bot with the expansions in its opening book vs without (500 games, each expansion on in 60% of the deals) | 55% | 51 to 60 | 3 points |
 | The same with the judge's blind spots corrected too, for a bot that only looks ahead in the opening (292 games) | 56% | 50 to 61 | 3 points |
 | The same for the full bot, thinking less than usual (46 games) | 54% | 40 to 68 | 5 points |
+| The full bot with up to 3 times as long for its turns vs without, at the speed of a small server, no draft (46 games) | 59% | 44 to 72 | 5 points |
 
 The full bot also won 7 of 8 games against the plain one on Hellas and 5 of 8 without the draft. That's too few games to
 say more than that it works there.
 
-It thought through about 30 simulated futures per decision in these matches. Against you it gets as many as
-fit into its thinking time, several times that on most machines.
+It thought through about 30 simulated futures per decision in most of these matches. Against you it gets as many as fit
+into its thinking time, several times that on most machines.
+
+How long it thinks matters most on its turns. On 118 of them, 5 times the simulations found moves worth 0.2 points more
+each, by the judge's reckoning, and there are about 60 in a game. Openings, draft picks and purchases gain next to
+nothing from it. So a turn may take 3 times as long as other choices. Hopeless options are dropped early, which makes up
+for most of it: on one thread of a fast laptop a whole game takes 3.7 minutes of thinking, where it took 3.4.
 
 Part of every game is luck. In the first match the full bot won 20 of the 32 deals from both seats and none was lost from
 both. But in the other 12 the same seat won no matter which bot sat in it: the cards decided. So no bot or person wins
