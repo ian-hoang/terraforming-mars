@@ -590,6 +590,12 @@ describe('SmartPolicy', () => {
     expect(answers(prompt()).map((a) => a.type === 'or' ? a.index : -1)).to.have.members([0, 1, 2]);
   });
 
+  it('only takes nothing when it cannot afford any cards', () => {
+    expect(answers(new SelectCard('You cannot afford any cards', 'Ok', [new Birds(), new Fish()], {min: 0, max: 0, played: false}))).deep.eq([
+      {type: 'card', cards: []},
+    ]);
+  });
+
   it('falls back to taking nothing on an optional pick', () => {
     expect(answers(new SelectCard('Select a card', 'Select', [new Birds()], {min: 0, max: 1}))).deep.eq([
       {type: 'card', cards: [CardName.BIRDS]},

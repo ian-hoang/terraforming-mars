@@ -99,6 +99,13 @@ export function buildPayment(cost: number, payWith: PayWith, me: Purse, reserve 
       covered += rate;
     }
   }
+  // That unit may make others unnecessary. Take those out again: the game's own screen won't let anyone overspend by a
+  // whole unit.
+  for (const [res, rate] of special) {
+    const spare = Math.min(payment[res], Math.max(0, Math.floor((covered - cost) / rate)));
+    payment[res] -= spare;
+    covered -= spare * rate;
+  }
   const mc = Math.min(megacredits, Math.max(0, cost - covered));
   payment.megacredits = mc;
   covered += mc;

@@ -1135,6 +1135,10 @@ class Decider {
     const econ = this.econ;
     const title = titleText(input.title);
     const respond = (cards: Array<CardModel>): InputResponse => ({type: 'card', cards: cards.map((c) => c.name)});
+    if (input.max === 0) {
+      // Cards it can't afford are shown all the same.
+      return [respond([])];
+    }
     const count = Math.max(input.min, Math.min(input.max, 1));
 
     if (mentions(title, 'to buy')) {

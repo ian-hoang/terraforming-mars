@@ -1,7 +1,9 @@
 import {expect} from 'chai';
 import {buildPayment} from '@/server/bot/payment';
 import {Server} from '@/server/models/ServerModel';
+import {Payment} from '@/common/inputs/Payment';
 import {PublicPlayerModel} from '@/common/models/PlayerModel';
+import {sum} from '@/common/utils/utils';
 import {testGame} from '../TestGame';
 import {TestPlayer} from '../TestPlayer';
 
@@ -28,6 +30,26 @@ describe('buildPayment', () => {
     player.titanium = 5;
 
     expect(buildPayment(14, {titanium: true}, me(), 3)).deep.include({titanium: 5, megacredits: 0});
+  });
+
+  it('keeps a unit that a bigger one makes unnecessary', () => {
+    player.steel = 1;
+
+    expect(buildPayment(3, {graphene: 1, steel: true}, me())).deep.include({graphene: 1, steel: 0});
+  });
+
+  it('never overspends by a whole unit', () => {
+    player.titanium = 2;
+    const rates = {microbes: 2, titanium: 3, graphene: 4};
+    const resources = Object.keys(rates) as Array<keyof typeof rates>;
+
+    for (let cost = 1; cost <= 16; cost++) {
+      const payment = buildPayment(cost, {microbes: 1, graphene: 2, titanium: true}, me()) ?? Payment.EMPTY;
+      const extra = sum(resources.map((resource) => payment[resource] * rates[resource])) - cost;
+
+      expect(extra).at.least(0);
+      expect(resources.filter((resource) => payment[resource] > 0 && extra >= rates[resource])).is.empty;
+    }
   });
 
   it('finds no payment when the M€ left after the reserve cannot cover the rest', () => {
