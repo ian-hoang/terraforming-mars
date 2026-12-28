@@ -1,5 +1,8 @@
 <template>
   <div>
+    <div v-if="canUndo">
+      <AppButton data-test="undo" title="Undo" @click="undo" />
+    </div>
     <template v-if="waitingfor === undefined || waitingfor.optional">
       <template v-if="waitingfor === undefined">
         {{ $t('Not your turn to take any actions') }}
@@ -27,6 +30,7 @@
 /* global RequestInit */
 
 import {defineComponent} from 'vue';
+import AppButton from '@/client/components/common/AppButton.vue';
 import * as constants from '@/common/constants';
 import raw_settings from '@/genfiles/settings.json';
 import {vueRoot} from '@/client/components/vueRoot';
@@ -81,6 +85,9 @@ const CANNOT_CONTACT_SERVER = 'Unable to reach the server. It may be restarting 
 
 export default defineComponent({
   name: 'WaitingFor',
+  components: {
+    AppButton,
+  },
   props: {
     playerView: {
       type: Object as () => ViewModel,
@@ -93,6 +100,10 @@ export default defineComponent({
     requestId: {
       type: String as () => string | undefined,
       default: undefined,
+    },
+    canUndo: {
+      type: Boolean,
+      default: false,
     },
   },
   data(): DataModel {
@@ -161,6 +172,11 @@ export default defineComponent({
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({requestId: this.requestId, ...out}),
         });
+    },
+    undo() {
+      this.fetchPlayerInput(
+        paths.PLAYER_UNDO + '?id=' + this.playerView.id,
+        {method: 'POST'});
     },
     reset() {
       this.fetchPlayerInput(

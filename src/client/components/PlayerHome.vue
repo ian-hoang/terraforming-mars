@@ -50,7 +50,7 @@
       <div class="player-home-block player-home-block--actions nofloat">
         <a name="actions" class="player-home-anchor"></a>
         <DynamicTitle title="Actions" :color="thisPlayer.color" />
-        <WaitingFor v-if="game.phase !== 'end'" :playerView="playerView" :waitingfor="playerView.waitingFor" :requestId="playerView.requestId" />
+        <WaitingFor v-if="game.phase !== 'end'" :playerView="playerView" :waitingfor="playerView.waitingFor" :requestId="playerView.requestId" :canUndo="playerView.canUndo" />
       </div>
 
       <div class="player-home-block player-home-block--hand" v-if="playerView.draftedCards.length > 0">

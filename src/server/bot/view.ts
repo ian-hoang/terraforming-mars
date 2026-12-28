@@ -76,6 +76,7 @@ export class BotView {
       },
       preludeCardsInHand: cardsToModel(player, player.preludeCardsInHand),
       requestId: player.requestId,
+      canUndo: false,
       thisPlayer,
       waitingFor: Server.getWaitingFor(player, player.getWaitingFor()),
       players,

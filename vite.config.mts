@@ -36,6 +36,7 @@ const SERVER_PATHS = [
   '/end_game_log',
   '/load_game',
   '/player/input',
+  '/player/undo',
 ];
 
 // Pages whose redirects and validations must also run in dev. The server answers them with

@@ -67,6 +67,26 @@ describe('WaitingFor', () => {
     expect(wrapper.text()).to.include('Not your turn');
   });
 
+  it('offers undo only when there is something to take back', async () => {
+    const wrapper = shallowMount(WaitingFor, {
+      ...globalConfig,
+      global: {
+        ...globalConfig.global,
+        stubs: {
+          'PlayerInputFactory': true,
+        },
+      },
+      props: {
+        playerView: playerView as PlayerViewModel,
+        waitingfor: undefined,
+        canUndo: false,
+      },
+    });
+    expect(wrapper.find('[data-test=undo]').exists()).is.false;
+    await wrapper.setProps({canUndo: true});
+    expect(wrapper.find('[data-test=undo]').exists()).is.true;
+  });
+
   const draftingView = (): PlayerViewModel => ({
     id: 'p-player-id',
     thisPlayer: {color: 'red'},

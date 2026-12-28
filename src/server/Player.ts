@@ -189,6 +189,7 @@ export class Player implements IPlayer {
   public user?: AuthUserId;
   public isBot: boolean = false;
   public inputRequestedAt?: number;
+  public midAction: boolean = false;
   public requestId?: string;
   public clock: Clock = new Clock();
 
@@ -1443,6 +1444,7 @@ export class Player implements IPlayer {
   public takeAction(): void {
     this.game.drainQueue(() => {
       const game = this.game;
+      const saveId = game.lastSaveId;
 
       if (this.actionsTakenThisRound === 0 || game.gameOptions.undoOption) {
         game.save();
@@ -1458,6 +1460,7 @@ export class Player implements IPlayer {
 
           const selectPrelude = PreludesExpansion.selectPreludeToPlay(this, this.preludeCardsInHand);
 
+          this.offerAction(saveId);
           this.setWaitingFor(selectPrelude, () => game.drainQueue(() => {
             this.incrementActionsTaken();
             if (this.preludeCardsInHand.length === 0 && !this.headStartIsInEffect()) {
@@ -1527,6 +1530,7 @@ export class Player implements IPlayer {
           orOptions.options.push(this.passOption());
         }
 
+        this.offerAction(saveId);
         this.setWaitingFor(orOptions, () => game.drainQueue(() => {
           this.timer.rebate(constants.BONUS_SECONDS_PER_ACTION * 1000);
           // All of the corporations' first actions together make one action.
@@ -1547,8 +1551,17 @@ export class Player implements IPlayer {
         return;
       }
 
+      this.offerAction(saveId);
       this.setWaitingFor(actions, () => game.drainQueue(() => this.finishAction(headStartIsInEffect)));
     });
+  }
+
+  /** Marks the start of a new action, which an undo can come back to by loading `saveId`. */
+  private offerAction(saveId: number): void {
+    if (this.game.gameOptions.undoOption) {
+      this.game.addUndoPoint(this, saveId);
+    }
+    this.midAction = false;
   }
 
   /** Counts the action the player just took and moves on to their next one. */
@@ -1702,8 +1715,8 @@ export class Player implements IPlayer {
       action.options.push(sellPatents.action(this));
     }
 
-    // Propose undo action only if you have done one action this turn
-    if (this.actionsTakenThisRound > 0 && this.game.gameOptions.undoOption && !headStartInEffect) {
+    // Propose undo action only if you have done one action this turn. Games with bots only have the undo button.
+    if (!this.game.players.some((p) => p.isBot) && this.actionsTakenThisRound > 0 && this.game.gameOptions.undoOption && !headStartInEffect) {
       action.options.push(new UndoActionOption());
     }
 
@@ -1727,6 +1740,9 @@ export class Player implements IPlayer {
     const waitingFor = this.waitingFor;
     const waitingForCb = this.waitingForCb;
     const requestId = this.requestId;
+    const midAction = this.midAction;
+    // Set first, because answering can go straight on to offering the next action.
+    this.midAction = true;
     this.waitingFor = undefined;
     this.waitingForCb = undefined;
     this.requestId = undefined;
@@ -1740,6 +1756,7 @@ export class Player implements IPlayer {
       this.setWaitingFor(waitingFor, waitingForCb);
       // The player is still answering the same request.
       this.requestId = requestId;
+      this.midAction = midAction;
       throw err;
     }
   }

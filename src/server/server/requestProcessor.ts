@@ -34,6 +34,7 @@ import {LoadGame} from '../routes/LoadGame';
 import {Login} from '../routes/Login';
 import {PlayerInput} from '../routes/PlayerInput';
 import {Reset} from '../routes/Reset';
+import {Undo} from '../routes/Undo';
 import {ServeApp} from '../routes/ServeApp';
 import {ServeAsset} from '../routes/ServeAsset';
 import {serverId, statsId} from '../utils/server-ids';
@@ -129,6 +130,7 @@ const handlers: Map<string, IHandler> = new Map(
     [paths.NEW_GAME, ServeApp.INSTANCE],
     [paths.PLAYER, ServeApp.INSTANCE],
     [paths.PLAYER_INPUT, PlayerInput.INSTANCE],
+    [paths.PLAYER_UNDO, Undo.INSTANCE],
     [paths.PLAY_BOT, ServeApp.INSTANCE],
     [paths.API_PROFILE, ApiProfile.INSTANCE],
     [paths.RESET, Reset.INSTANCE],

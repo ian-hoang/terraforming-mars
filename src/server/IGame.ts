@@ -58,6 +58,14 @@ export interface IGame extends Logger {
   gameAge: number; // Each log event increases it
   gameLog: Array<LogMessage>;
   undoCount: number; // Each undo increases it
+  /** Remembers `saveId` as the state in which `player` was offered an action. */
+  addUndoPoint(player: IPlayer, saveId: number): void;
+  /**
+   * The save that takes back the last action of `player`, or undefined when there is nothing they may undo.
+   *
+   * An undo stays within the generation. It can take back what bots did since, but never what another person did.
+   */
+  undoSaveId(player: IPlayer): number | undefined;
   inputsThisRound: number;
   resettable: boolean;
   generation: number;

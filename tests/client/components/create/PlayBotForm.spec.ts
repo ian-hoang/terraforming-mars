@@ -26,7 +26,6 @@ describe('PlayBotForm', () => {
     const wrapper = mount(PlayBotForm, globalConfig);
     await wrapper.find('[data-test=name]').setValue('Ian');
     await wrapper.find('[data-test=venus]').setValue(true);
-    await wrapper.find('[data-test=draft]').setValue(false);
     await wrapper.find('[data-test=start]').trigger('click');
     await new Promise((resolve) => setTimeout(resolve, 0));
 

@@ -101,6 +101,8 @@ export interface PlayerViewModel extends ViewModel {
   preludeCardsInHand: ReadonlyArray<CardModel>;
   /** The id of `waitingFor`, sent back with the response to it. */
   requestId: string | undefined;
+  /** True when the player can take back their last action. */
+  canUndo: boolean;
   thisPlayer: PublicPlayerModel;
   waitingFor: PlayerInputModel | undefined;
 }

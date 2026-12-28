@@ -52,7 +52,7 @@ export function parseBotGameRequest(body: unknown): NewBotGameRequest {
   return {
     name: name || 'You',
     expansions,
-    draft: request.draft !== false,
+    draft: request.draft === true,
     board,
     firstPlayer,
   };
@@ -74,6 +74,7 @@ export function createBotGame(request: NewBotGameRequest): {game: IGame, human: 
     boardName,
     expansions: {...DEFAULT_EXPANSIONS, corpera: true, ...request.expansions},
     draftVariant: request.draft,
+    undoOption: true,
   };
   const game = Game.newInstance(
     safeCast(generateRandomId('g'), isGameId),

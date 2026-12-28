@@ -32,6 +32,7 @@ export const paths = {
   NEW_GAME: 'new-game',
   PLAYER: 'player',
   PLAYER_INPUT: 'player/input',
+  PLAYER_UNDO: 'player/undo',
   PLAY_BOT: 'play-bot',
   RESET: 'reset',
   SPECTATOR: 'spectator',

@@ -36,7 +36,7 @@ import {SelectInitialCards} from './inputs/SelectInitialCards';
 import {PlaceOceanTile} from './deferredActions/PlaceOceanTile';
 import {RemoveColonyFromGame} from './deferredActions/RemoveColonyFromGame';
 import {GainResourcesDeferred} from './deferredActions/GainResourcesDeferred';
-import {SerializedGame} from './SerializedGame';
+import {SerializedGame, UndoPoint} from './SerializedGame';
 import {SpaceBonus} from '../common/boards/SpaceBonus';
 import {TileType} from '../common/TileType';
 import {Turmoil} from './turmoil/Turmoil';
@@ -122,6 +122,8 @@ export class Game implements IGame, Logger {
   public gameAge: number = 0; // Each log event increases it
   public gameLog: Array<LogMessage> = createGameLog();
   public undoCount: number = 0; // Each undo increases it
+  /** The actions offered so far this generation, oldest first. */
+  private undoPoints: Array<UndoPoint> = [];
   public inputsThisRound = 0;
   public resettable: boolean = false;
   /**
@@ -481,6 +483,23 @@ export class Game implements IGame, Logger {
     GameLoader.getInstance().saveGame(this);
   }
 
+  public addUndoPoint(player: IPlayer, saveId: number): void {
+    this.undoPoints.push({player: player.id, saveId});
+  }
+
+  public undoSaveId(player: IPlayer): number | undefined {
+    if (!this.gameOptions.undoOption || (this.phase !== Phase.ACTION && this.phase !== Phase.PRELUDES)) {
+      return undefined;
+    }
+    const points = [...this.undoPoints];
+    // The player hasn't used the action they are being offered, so there is nothing in it to take back.
+    if (points.at(-1)?.player === player.id && !player.midAction) {
+      points.pop();
+    }
+    const point = points.findLast((p) => p.player === player.id || !this.getPlayerById(p.player).isBot);
+    return point?.player === player.id ? point.saveId : undefined;
+  }
+
   public serialize(): SerializedGame {
     const result: SerializedGame = {
       activePlayer: this.activePlayer.id,
@@ -529,6 +548,7 @@ export class Game implements IGame, Logger {
       tradeEmbargo: this.tradeEmbargo,
       underworldData: this.underworldData,
       undoCount: this.undoCount,
+      undoPoints: this.undoPoints,
       venusScaleLevel: this.venusScaleLevel,
       verminInEffect: this.verminInEffect,
     };
@@ -914,6 +934,7 @@ export class Game implements IGame, Logger {
     this.updateGlobalsForTheGeneration();
 
     this.generation++;
+    this.undoPoints = [];
     this.log('Generation ${0}', (b) => b.forNewGeneration().number(this.generation));
     this.setNextFirstPlayer();
 
@@ -1849,6 +1870,7 @@ export class Game implements IGame, Logger {
     game.phase = d.phase;
     game.oxygenLevel = d.oxygenLevel;
     game.undoCount = d.undoCount ?? 0;
+    game.undoPoints = [...d.undoPoints ?? []];
     game.temperature = d.temperature;
     game.venusScaleLevel = d.venusScaleLevel;
     game.activePlayer = game.getPlayerById(d.activePlayer);

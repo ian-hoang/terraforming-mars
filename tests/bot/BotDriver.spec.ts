@@ -43,7 +43,7 @@ describe('BotDriver', () => {
     expect(parseBotGameRequest({})).deep.eq({
       name: 'You',
       expansions: {prelude: false, prelude2: false, venus: false, colonies: false, turmoil: false, promo: false},
-      draft: true,
+      draft: false,
       board: 'random',
       firstPlayer: 'human',
     });

@@ -93,7 +93,7 @@ const firstPlayerOptions: ReadonlyArray<{value: BotGameFirstPlayer, label: strin
 const name = ref('');
 const firstPlayer = ref<BotGameFirstPlayer>('human');
 const board = ref<BotGameBoard>('Tharsis');
-const draft = ref(true);
+const draft = ref(false);
 const expansions = reactive<Record<BotGameExpansion, boolean>>({
   prelude: true,
   prelude2: false,

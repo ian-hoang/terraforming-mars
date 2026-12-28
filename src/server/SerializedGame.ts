@@ -77,7 +77,15 @@ export type SerializedGame = {
     tradeEmbargo?: boolean;
     turmoil?: SerializedTurmoil;
     undoCount: number;
+    /** Absent in saves written before games kept them. */
+    undoPoints?: Array<UndoPoint>;
     underworldData: UnderworldData;
     venusScaleLevel: number;
     verminInEffect: boolean;
+}
+
+/** A save made just before a player was offered an action. */
+export type UndoPoint = {
+  player: PlayerId;
+  saveId: number;
 }

@@ -152,7 +152,7 @@ describe('CreateGameForm', () => {
     await wrapper.vm.$nextTick();
 
     expect(wrapper.vm.boards).deep.eq([BoardName.THARSIS]);
-    expect(wrapper.vm.draftVariant).eq(true);
+    expect(wrapper.vm.draftVariant).eq(false);
     expect(createGameSettingsStorage.load()).eq(undefined);
     expect(wrapper.findAllComponents({name: 'AppButton'}).map((button) => button.props('title'))).includes('Reset');
   });

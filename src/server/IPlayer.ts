@@ -212,6 +212,8 @@ export interface IPlayer {
    * Not serialized: reloading the game asks for input again, which resets it.
    */
   inputRequestedAt?: number;
+  /** True once the player has answered anything since they were last offered an action. */
+  midAction: boolean;
 
   /**
    * The id of the current input request.

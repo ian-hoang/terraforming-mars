@@ -237,8 +237,9 @@ export class GameLoader implements IGameLoader {
       console.error('GameLoader cannot find game ' + gameId);
       throw new Error('Cannot find game');
     }
-    const currentSaveId = current.lastSaveId;
-    const deletes = (currentSaveId - saveId) - 1;
+    // Save ids can skip numbers, so count the saves rather than subtracting.
+    const saveIds = await Database.getInstance().getSaveIds(gameId);
+    const deletes = saveIds.filter((id) => id > saveId).length;
     if (deletes > 0) {
       await Database.getInstance().deleteGameNbrSaves(gameId, deletes);
     }
