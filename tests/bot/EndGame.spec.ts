@@ -2,6 +2,7 @@ import {expect} from 'chai';
 import {EndGame} from '../../src/server/bot/endgame';
 import {Server} from '../../src/server/models/ServerModel';
 import {Banker} from '../../src/server/awards/Banker';
+import {Thermalist} from '@/server/awards/Thermalist';
 import {Birds} from '../../src/server/cards/base/Birds';
 import {Tardigrades} from '../../src/server/cards/base/Tardigrades';
 import {IoMiningIndustries} from '../../src/server/cards/base/IoMiningIndustries';
@@ -191,6 +192,24 @@ describe('EndGame', () => {
     expect(advice.reason).eq('behind');
     expect(endGame().benefitsFromLongerGame()).is.false;
   });
+
+  for (const run of [
+    {megacredits: 14, heatSteps: 0, margin: 16}, // Pays for the step and stays first
+    {megacredits: 0, heatSteps: 1, margin: 6}, // Has to spend the heat, and Thermalist goes to the opponent
+  ] as const) {
+    it('counts what spending heat does to Thermalist ' + JSON.stringify(run), () => {
+      oneStepLeft();
+      player.megaCredits = run.megacredits;
+      player.heat = 8;
+      player2.heat = 5;
+      player.setTerraformRating(35);
+      player2.setTerraformRating(25);
+      game.fundAward(player, new Thermalist());
+
+      expect(endGame().closingHeatSteps()).eq(run.heatSteps);
+      expect(endGame().closingMargin()).eq(run.margin);
+    });
+  }
 
   it('plays on when a longer game pays more than the extra risk', () => {
     oneStepLeft();

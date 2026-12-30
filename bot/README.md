@@ -250,9 +250,10 @@ points. It claimed 39 of the 40 milestones it had completed on its next turn, an
   overruled it: the opponent it imagines hardly ever ends the game after a pass, so saving up looked free. The agents did
   end it, and three of the close losses came straight from that. Lookahead no longer gets to pass then. Other agents took
   over those 14 games at that moment, and the bot won 12 instead of 10, by 18 points on average instead of 14.
-- **It loses awards on the way to the end.** Turning heat into temperature can cost it Thermalist, and the end-game model
-  doesn't see that coming: halfway to the end it finds itself behind after all, and stops. One of the two games it still
-  lost went that way.
+- **It gave up Thermalist to end the game.** It turned all its heat into temperature, and the end-game model didn't see
+  the award go: halfway to the end it found itself behind after all, and stopped. Now it compares that with paying for some
+  of the steps. It seldom matters (in about 1 of 50 games between bots), and is worth 1.3 ± 0.6 points when it does (94
+  games). Agents took over 3 games where it did, 8 times in all: the bot won 5, and had won 1 of the 3 before.
 
 ### Checking its prices
 
@@ -428,7 +429,8 @@ The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, create
   used to talk the bot out of claiming milestones, and into passing when it could have ended the game and won. Now
   lookahead stays out of the first choice and can't pass in the second. Other mistakes of that kind may be left, and
   matches between bots are bad at showing them. AI agents are good at it.
-- The end-game model doesn't count the awards that spending heat, steel or titanium loses.
+- The end-game model doesn't count what spending steel or titanium does to Miner.
+- When it could end the game with a small lead, it may play on for a bigger one. Against AI agents that has backfired.
 - The judge only knows games of two. With three or more players the bot plays by its prices (which the lessons improved
   there too) and only looks ahead late in the game, to the end of the generation.
 - Lookahead guesses your hand as random draws, which are weaker than the cards you chose to keep, and expects you to play

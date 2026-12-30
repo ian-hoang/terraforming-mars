@@ -1,6 +1,7 @@
 import {PlayerViewModel, PublicPlayerModel} from '@/common/models/PlayerModel';
 import {SpaceModel} from '@/common/models/SpaceModel';
 import {CardModel} from '@/common/models/CardModel';
+import {FundedAwardModel} from '@/common/models/FundedAwardModel';
 import {PlayerInputModel} from '@/common/models/PlayerInputModel';
 import {Message} from '@/common/logs/Message';
 import {Color} from '@/common/Color';
@@ -123,6 +124,14 @@ export type CloseAdvice = {
   margin: number;
   /* VP per extra generation my engine makes beyond the best opponent's. */
   playOnGain: number;
+};
+
+/* A way for one player to finish every track this generation. */
+type Closing = {
+  /* Its final score minus the best opponent's. */
+  margin: number;
+  /* Most times it turns heat into temperature. It pays for the other steps. */
+  heatSteps: number;
 };
 
 /* Steps to raise each global parameter by, and oceans to place. */
@@ -336,6 +345,7 @@ export class EndGame {
   private readonly finishCache = new Map<Color, FinishEstimate>();
   private handCache: ReadonlyArray<Purchase> | undefined;
   private adviceCache: CloseAdvice | undefined;
+  private readonly closingCache = new Map<Color, Closing>();
   private readonly greenerySiteCache = new Map<Color, ReadonlyArray<number>>();
   private citySiteCache: ReadonlyArray<number> | undefined;
 
@@ -716,10 +726,10 @@ export class EndGame {
     return due - p.rebate;
   }
 
-  /* Uses heat and plants on the tracks, in place. Returns the steps they complete. */
-  private freeSteps(w: Wallet, l: Levels, ppg: number): number {
+  /* Uses heat, at most `heatSteps` times, and plants on the tracks, in place. Returns the steps they complete. */
+  private freeSteps(w: Wallet, l: Levels, ppg: number, heatSteps = Infinity): number {
     const before = this.tracks.stepsLeft(l);
-    while (w.heat >= HEAT_FOR_TEMPERATURE && this.tracks.temperatureLeft(l) > 0) {
+    for (let i = 0; i < heatSteps && w.heat >= HEAT_FOR_TEMPERATURE && this.tracks.temperatureLeft(l) > 0; i++) {
       w.heat -= HEAT_FOR_TEMPERATURE;
       this.tracks.raiseTemperature(l, 1);
     }
@@ -843,6 +853,7 @@ export class EndGame {
   /*
    * True when I could still finish every track this generation, from what I hold, after a move that raises the
    * tracks by `raise` and costs `megacredits` M€ (heat makes up any M€ I lack, as only Helion can pay that way).
+   * Heat I'd rather keep (see `closingHeatSteps`) doesn't count.
    */
   public canFinishAfter(raise: Raise, megacredits: number): boolean {
     const l = {...this.levels};
@@ -862,7 +873,7 @@ export class EndGame {
     if (w.heat < 0) {
       return false;
     }
-    this.freeSteps(w, l, this.plantsPerGreenery(this.me.color));
+    this.freeSteps(w, l, this.plantsPerGreenery(this.me.color), this.closingHeatSteps());
     this.buySteps(w, l, this.stepOptions(this.me), false);
     return this.tracks.stepsLeft(l) === 0;
   }
@@ -956,9 +967,10 @@ export class EndGame {
   /*
    * Greedy last-generation plan for `color` from levels `l` (updated in place). With `takeSteps` false the player
    * earns nothing from the tracks (someone else is finishing them). With `finishFirst` the player first completes
-   * every track it can, cheapest steps first, and only then spends the rest.
+   * every track it can, cheapest steps first, and only then spends the rest. It turns heat into temperature at most
+   * `heatSteps` times. `heat` is all the heat it spends.
    */
-  private spendAll(color: Color, l: Levels, takeSteps: boolean, finishFirst = false): {points: number, spent: number} {
+  private spendAll(color: Color, l: Levels, takeSteps: boolean, finishFirst = false, heatSteps = Infinity): {points: number, spent: number, heat: number} {
     const p = this.player(color);
     const ppg = this.plantsPerGreenery(color);
     const w = this.wallet(p);
@@ -989,8 +1001,9 @@ export class EndGame {
 
       if (finishFirst) {
         const before = this.tracks.stepsLeft(l);
-        while (w.heat >= HEAT_FOR_TEMPERATURE && this.tracks.temperatureLeft(l) > 0) {
+        while (heatSteps > 0 && w.heat >= HEAT_FOR_TEMPERATURE && this.tracks.temperatureLeft(l) > 0) {
           w.heat -= HEAT_FOR_TEMPERATURE;
+          heatSteps--;
           this.tracks.raiseTemperature(l, 1);
         }
         while (w.plants >= ppg && this.tracks.oxygenLeft(l) > 0) {
@@ -1014,9 +1027,10 @@ export class EndGame {
 
       for (;;) {
         const options: Array<Opportunity> = [];
-        if (takeSteps && w.heat >= HEAT_FOR_TEMPERATURE && this.tracks.temperatureLeft(l) > 0) {
+        if (takeSteps && heatSteps > 0 && w.heat >= HEAT_FOR_TEMPERATURE && this.tracks.temperatureLeft(l) > 0) {
           options.push({cost: 0, points: this.tracks.stepsFrom(l, standardProject('heat', 0, {temperature: 1})), take: () => {
             w.heat -= HEAT_FOR_TEMPERATURE;
+            heatSteps--;
             points += this.tracks.raiseTemperature(l, 1);
           }});
         }
@@ -1123,7 +1137,7 @@ export class EndGame {
     for (let i = Math.floor(finalPlants / ppg); i > 0 && greeneryLeft(); i--) {
       placeGreenery();
     }
-    return {points, spent};
+    return {points, spent, heat: p.heat - w.heat};
   }
 
   private payFlat(w: Wallet, cost: number): void {
@@ -1309,13 +1323,75 @@ export class EndGame {
    * Opponents' hidden hands get an allowance; my own hand is known.
    */
   public closingMargin(color: Color = this.me.color): number {
+    return this.closing(color).margin;
+  }
+
+  /*
+   * Most times I should turn heat into temperature to finish the tracks.
+   *
+   * It's less than my heat allows when the rest is worth more as a lead in Thermalist.
+   */
+  public closingHeatSteps(): number {
+    return this.closing(this.me.color).heatSteps;
+  }
+
+  /*
+   * The best way for the player with `color` to finish the tracks now.
+   *
+   * It uses all the heat it can, unless paying for some of those steps leaves it better off in Thermalist.
+   */
+  private closing(color: Color): Closing {
+    const cached = this.closingCache.get(color);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const most = Math.min(Math.floor(this.player(color).heat / HEAT_FOR_TEMPERATURE), this.tracks.temperatureLeft(this.levels));
+    let best = this.closingWith(color, most);
+    if (this.thermalist() !== undefined) {
+      for (let heatSteps = most - 1; heatSteps >= 0; heatSteps--) {
+        const closing = this.closingWith(color, heatSteps);
+        if (closing.finishes && closing.margin > best.margin) {
+          best = closing;
+        }
+      }
+    }
+    this.closingCache.set(color, best);
+    return best;
+  }
+
+  /* What comes of the player with `color` finishing the tracks now, turning heat into temperature at most `heatSteps` times. */
+  private closingWith(color: Color, heatSteps: number): Closing & {finishes: boolean} {
     const l = {...this.levels};
-    const closer = this.spendAll(color, l, true, true);
+    const closer = this.spendAll(color, l, true, true, heatSteps);
     let best = -Infinity;
     for (const o of this.opponents(color)) {
-      best = Math.max(best, this.score(o.color).total + this.spendAll(o.color, {...l}, false).points);
+      const points = this.spendAll(o.color, {...l}, false).points;
+      best = Math.max(best, this.score(o.color).total + points + this.thermalistChange(o.color, color, closer.heat));
     }
-    return this.score(color).total + closer.points - best;
+    return {
+      margin: this.score(color).total + closer.points + this.thermalistChange(color, color, closer.heat) - best,
+      heatSteps,
+      finishes: this.tracks.stepsLeft(l) === 0,
+    };
+  }
+
+  /* The Thermalist award, once somebody has funded it. */
+  private thermalist(): FundedAwardModel | undefined {
+    return this.view.game.awards.find((a) => a.name === 'Thermalist' && a.color !== undefined);
+  }
+
+  /*
+   * VP that Thermalist gains the player with `color`, or loses it, when `spender` spends this much `heat`.
+   *
+   * An opponent of the one who ends the game is not expected to spend heat that wins it the award.
+   */
+  private thermalistChange(color: Color, spender: Color, heat: number): number {
+    const scores = this.thermalist()?.scores;
+    if (scores === undefined) {
+      return 0;
+    }
+    const after = scores.map((s) => (s.color === spender ? {...s, score: s.score - heat} : s));
+    return this.awardPoints(after, color) - this.awardPoints(scores, color);
   }
 
   /*

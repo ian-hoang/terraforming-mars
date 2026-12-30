@@ -490,9 +490,9 @@ class Decider {
    * When the end-game model advises closing, the bot sets aside the M€ that finishing the tracks still needs. Free
    * steps go first, then contested moves that leave that reserve intact (see `planLastGeneration`), then the paid
    * steps, cheapest per step first, so the tracks still fill this generation. Other purchases, and moves that would
-   * eat into the reserve, wait until the tracks are full; with a thin lead, so do the contested moves. When the bot
-   * could close but would lose (or gains more from a longer game), it doesn't make the moves that complete the last
-   * steps.
+   * eat into the reserve, wait until the tracks are full; with a thin lead, so do the contested moves. Heat that is
+   * worth more as a lead in Thermalist stays where it is, and the bot pays for those steps instead. When the bot could
+   * close but would lose (or gains more from a longer game), it doesn't make the moves that complete the last steps.
    */
   private planEnding(moves: Array<Move>): void {
     const endGame = this.econ.endGame;
@@ -504,10 +504,14 @@ class Decider {
     const holdOff = advice.reason === 'behind' || advice.reason === 'playOn';
     const spare = this.spareCash();
     const lockIn = this.locksIn();
+    const keepsHeat = advice.close && endGame.closingHeatSteps() === 0;
     for (const m of moves) {
       const steps = m.raise === undefined ? 0 : endGame.stepsFrom(m.raise);
       if (advice.close) {
-        if (steps > 0) {
+        if (steps > 0 && keepsHeat && (m.effect?.heat ?? 0) < 0) {
+          m.value = Math.min(m.value, -1);
+          m.priority = undefined;
+        } else if (steps > 0) {
           m.value = Math.max(m.value, 0.1);
           const cash = m.cash ?? 0;
           if (cash === 0) {

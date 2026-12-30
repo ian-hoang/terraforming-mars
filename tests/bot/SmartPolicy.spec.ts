@@ -262,6 +262,21 @@ describe('SmartPolicy', () => {
     expect(menu()[0].label).eq(`play ${CardName.ASTEROID_STANDARD_PROJECT}`);
   });
 
+  it('when closing, pays for the last steps rather than lose Thermalist over the heat', () => {
+    temperatureLeft(2);
+    player.heat = 16;
+    player2.heat = 10;
+    player.megaCredits = 28;
+    player.setTerraformRating(34);
+    player2.setTerraformRating(20);
+    game.fundAward(player2, new Thermalist());
+
+    playUntilPass();
+
+    expect(game.getTemperature()).eq(MAX_TEMPERATURE);
+    expect(player.heat).eq(16);
+  });
+
   it('turns plants into a greenery before last-generation purchases', () => {
     temperatureLeft(0);
     player.plants = 8;
