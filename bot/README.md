@@ -241,6 +241,19 @@ What the records of those games show:
   against the bot's own prices (about 3 times a game), playing both choices to the end 100 times over put the cost at 0.2 to
   0.5 points each. The opponent there was the plain bot, so against a better one it may be somewhat more.
 
+Since then the bot claims a milestone as soon as it can, and thinks longer about its turns. In 50 more games (25 deals from
+both seats, `--seed 910001`) it came out about even: it won 23 of them (95% interval 30 to 62%) and led by 3.9 ± 1.9
+points. It claimed 39 of the 40 milestones it had completed on its next turn, and lost none. But of the 18 games decided by
+5 points or less it won 3, and the records of those show:
+
+- **It passed when it could have ended the game and won.** Its end-game model said so 17 times in 14 games, and lookahead
+  overruled it: the opponent it imagines hardly ever ends the game after a pass, so saving up looked free. The agents did
+  end it, and three of the close losses came straight from that. Lookahead no longer gets to pass then. Other agents took
+  over those 14 games at that moment, and the bot won 12 instead of 10, by 18 points on average instead of 14.
+- **It loses awards on the way to the end.** Turning heat into temperature can cost it Thermalist, and the end-game model
+  doesn't see that coming: halfway to the end it finds itself behind after all, and stops. One of the two games it still
+  lost went that way.
+
 ### Checking its prices
 
 The bot's prices were checked by handing one side a gift and counting what it did to the final score: 10 M€, +1 of
@@ -410,10 +423,12 @@ The play-vs-bot screen is `src/client/components/create/PlayBotForm.vue`, create
 ## Known weaknesses
 
 - It has hardly been measured against people, and a bot that learns from its own games overfits to beating itself: AI
-  agents beat it (see above).
-- It used to put off milestones it had completed, because lookahead talked it out of claiming them. Now lookahead stays
-  out of that choice and the bot claims at once. That is not measured yet: matches between bots can't show it, since
-  neither side takes the other's, so it needs another round against AI agents.
+  agents hold it about even (see above).
+- Lookahead imagines an opponent that plays like the plain bot, which hardly ever takes a milestone or ends the game. That
+  used to talk the bot out of claiming milestones, and into passing when it could have ended the game and won. Now
+  lookahead stays out of the first choice and can't pass in the second. Other mistakes of that kind may be left, and
+  matches between bots are bad at showing them. AI agents are good at it.
+- The end-game model doesn't count the awards that spending heat, steel or titanium loses.
 - The judge only knows games of two. With three or more players the bot plays by its prices (which the lessons improved
   there too) and only looks ahead late in the game, to the end of the generation.
 - Lookahead guesses your hand as random draws, which are weaker than the cards you chose to keep, and expects you to play

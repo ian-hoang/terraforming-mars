@@ -311,6 +311,23 @@ export class Lookahead {
     return input instanceof OrOptions && input.options.some((o) => mentions(titleText(o.title), 'claim a milestone'));
   }
 
+  /* The answer that passes for the generation, or undefined when that isn't on offer. */
+  private static pass(player: IPlayer): InputResponse | undefined {
+    const input = player.getWaitingFor();
+    const index = input instanceof OrOptions ? input.options.findIndex((o) => titleText(o.title) === PASS_TITLE) : -1;
+    return index < 0 ? undefined : {type: 'or', index, response: {type: 'option'}};
+  }
+
+  /*
+   * Whether `player` should end the game this generation, by the end-game model.
+   *
+   * Search doesn't get to pass then, unless the policy wants to. The opponents search imagines hardly ever end the game
+   * after a pass, so to it saving up for another generation looks free, and real opponents end the game meanwhile.
+   */
+  private static shouldPlayOn(player: IPlayer): boolean {
+    return new EndGame(BotView.of(player)).shouldClose();
+  }
+
   /* True when the judge has a say in this game. It only knows games of two. */
   private judges(game: IGame): boolean {
     return this.judge !== undefined && game.players.length === 2;
@@ -499,13 +516,16 @@ export class Lookahead {
     };
     const input = player.getWaitingFor();
     switch (Lookahead.choice(player.game, player)) {
-    case 'turn':
-      answers.slice(0, this.options.candidates).forEach((a) => add(a, plan));
-      if (input instanceof OrOptions) {
-        const index = input.options.findIndex((o) => titleText(o.title) === PASS_TITLE);
-        add(index < 0 ? undefined : {type: 'or', index, response: {type: 'option'}}, plan);
+    case 'turn': {
+      const pass = Lookahead.pass(player);
+      const passing = JSON.stringify(pass);
+      const mayPass = JSON.stringify(answers[0]) === passing || !Lookahead.shouldPlayOn(player);
+      answers.filter((a) => mayPass || JSON.stringify(a) !== passing).slice(0, this.options.candidates).forEach((a) => add(a, plan));
+      if (mayPass) {
+        add(pass, plan);
       }
       break;
+    }
     case 'buy':
     case 'draft':
       add(answers[0], plan);

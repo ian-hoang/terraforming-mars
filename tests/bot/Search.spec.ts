@@ -23,6 +23,7 @@ import {newCorporationCard} from '@/server/createCard';
 import {OrOptions} from '@/server/inputs/OrOptions';
 import {cast} from '@/common/utils/utils';
 import {testGame} from '../TestGame';
+import {maxOutOceans, setOxygenLevel, setTemperature} from '../TestingUtils';
 import {restoreTestDatabase, restoreTestGameLoader, setTestDatabase, setTestGameLoader} from '../testing/setup';
 
 const policy = new SmartPolicy();
@@ -236,6 +237,32 @@ describe('Search', () => {
     expect(candidates.slice(0, 2)).deep.eq(answers.slice(0, 2));
     expect(candidates).deep.include({type: 'or', index: passIndex, response: {type: 'option'}});
     expect(game.phase).eq(Phase.ACTION);
+  });
+
+  it('does not consider passing when it can end the game and win', () => {
+    const {game, bot} = lateGame();
+    const opponent = game.players.find((p) => p !== bot);
+    setTemperature(game, 6);
+    setOxygenLevel(game, 14);
+    maxOutOceans(cast(bot, Player));
+    game.claimedMilestones.length = 0;
+    bot.megaCredits = 60;
+    bot.setTerraformRating(34);
+    const candidates = () => {
+      bot.setWaitingFor(cast(bot, Player).getActions());
+      const options = cast(bot.getWaitingFor(), OrOptions).options;
+      const passIndex = options.findIndex((o) => o.title === 'Pass for this generation');
+      expect(passIndex).greaterThan(-1);
+      const answers = answersFor(bot);
+      expect(answers[0].type === 'or' && answers[0].index).not.eq(passIndex);
+      return new Lookahead(policy, {candidates: 99}).lines(bot, answers).filter(({answer}) => answer?.type === 'or' && answer.index === passIndex).length;
+    };
+
+    opponent?.setTerraformRating(5);
+    expect(candidates()).eq(0);
+    // Behind, saving up for another generation is an option again.
+    opponent?.setTerraformRating(150);
+    expect(candidates()).eq(1);
   });
 
   it('only reorders the answers', () => {
